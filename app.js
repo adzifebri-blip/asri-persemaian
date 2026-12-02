@@ -140,10 +140,16 @@
     });
     if (viewName === 'input') updateHeroNursery();
     if (viewName === 'dashboard') {
+      await renderDashboard();
       if (isOnline() && window.ASRI_DB.getSyncUrl()) {
-        await window.ASRI_DB.pullFromCloud().catch(() => {});
+        window.ASRI_DB.pullFromCloud()
+          .then((res) => {
+            if (res && (res.pulledTx > 0 || res.pulledSpecies > 0) && state.currentView === 'dashboard') {
+              renderDashboard();
+            }
+          })
+          .catch(() => {});
       }
-      renderDashboard();
     }
     if (viewName === 'history') {
       if (isOnline() && window.ASRI_DB.getSyncUrl()) {
