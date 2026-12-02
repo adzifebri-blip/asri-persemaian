@@ -27,7 +27,10 @@
         </div>
         <div class="field" style="margin-bottom: 14px;">
           <label for="loginPassword">Password</label>
-          <input type="password" id="loginPassword" placeholder="Masukkan password" autocomplete="current-password" required />
+          <div class="password-wrap">
+            <input type="password" id="loginPassword" placeholder="Masukkan password" autocomplete="current-password" required />
+            <button type="button" id="btnTogglePassword" class="eye-btn" aria-label="Lihat password" title="Lihat/Sembunyikan Password">👁️</button>
+          </div>
         </div>
         <div id="loginError" class="login-error hidden">Username atau password salah.</div>
         <button type="submit" class="btn btn-primary btn-block">🔐 Masuk Aplikasi</button>
@@ -196,7 +199,7 @@
         </div>
       </div>
 
-      <div class="kpi-grid">
+      <div class="kpi-grid kpi-grid-5">
         <div class="kpi-card">
           <div class="kpi-label">Total Stok Hidup</div>
           <div class="kpi-value" id="kpiTotalStok">0</div>
@@ -205,12 +208,16 @@
           <div class="kpi-label">Bibit Masuk (Bulan Ini)</div>
           <div class="kpi-value" id="kpiTotalMasuk">0</div>
         </div>
+        <div class="kpi-card out">
+          <div class="kpi-label">Bibit Keluar (Bulan Ini)</div>
+          <div class="kpi-value" id="kpiTotalKeluar">0</div>
+        </div>
         <div class="kpi-card warn">
           <div class="kpi-label">Bibit Mati (Bulan Ini)</div>
           <div class="kpi-value" id="kpiTotalMati">0</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Rata-rata Survival Rate</div>
+          <div class="kpi-label">Survival Rate</div>
           <div class="kpi-value" id="kpiSurvival">100%</div>
         </div>
       </div>

@@ -25,10 +25,25 @@
     const isCoord = user.role === 'coordinator';
     document.getElementById('userRoleSubtitle').textContent = `${user.name} (${isCoord ? 'Koordinator' : 'Staf Lapangan'})`;
 
-    // Tampilkan/sembunyikan tab sesuai peran
-    document.querySelectorAll('[data-view="dashboard"], [data-view="settings"]').forEach((el) => {
+    // Staf bisa melihat Input, Rekap (persemaiannya sendiri), dan Riwayat; hanya Master & Data khusus Koordinator
+    document.querySelectorAll('[data-view="dashboard"]').forEach((el) => el.classList.remove('hidden'));
+    document.querySelectorAll('[data-view="settings"]').forEach((el) => {
       el.classList.toggle('hidden', !isCoord);
     });
+
+    // Atur subtab Rekap sesuai peran
+    document.querySelectorAll('#reportSubtabs .subtab').forEach((btn) => {
+      if (isCoord) {
+        btn.classList.remove('hidden');
+      } else {
+        btn.classList.toggle('hidden', btn.dataset.sheet !== user.nurseryId);
+      }
+    });
+    state.reportSheet = isCoord ? 'stok_bibit' : user.nurseryId;
+    document.querySelectorAll('#reportSubtabs .subtab').forEach((b) => {
+      b.classList.toggle('active', b.dataset.sheet === state.reportSheet);
+    });
+    document.getElementById('btnExportXlsx')?.classList.toggle('hidden', !isCoord);
 
     // Kunci persemaian jika login sebagai Staf
     const txNursery = document.getElementById('txNursery');
@@ -243,9 +258,12 @@
       return;
     }
     const isCoord = state.currentUser?.role === 'coordinator';
+    const userNursery = state.currentUser?.nurseryId;
     tbody.innerHTML = txs
       .map(
-        (t) => `
+        (t) => {
+          const canDelete = isCoord || (userNursery && t.nurseryId === userNursery);
+          return `
       <tr>
         <td>${t.date}</td>
         <td>${escapeHtml(getNurseryShort(t.nurseryId))}</td>
@@ -254,8 +272,9 @@
         <td class="num">${fmtNum(t.qty)}</td>
         <td>${escapeHtml(t.recorder)}</td>
         <td><span class="badge badge-${t.syncStatus}">${t.syncStatus === 'synced' ? 'Tersinkron' : 'Menunggu'}</span></td>
-        <td>${isCoord ? `<button class="btn btn-danger" style="padding:4px 8px;font-size:0.75rem;" data-del="${t.id}">Hapus</button>` : '-'}</td>
-      </tr>`
+        <td>${canDelete ? `<button class="btn btn-danger" style="padding:4px 8px;font-size:0.75rem;" data-del="${t.id}">Hapus</button>` : '-'}</td>
+      </tr>`;
+        }
       )
       .join('');
 
@@ -273,14 +292,30 @@
 
   async function renderDashboard() {
     const summary = await window.ASRI_DB.getCombinedSummary(state.reportMonth);
-    const totalStok = summary.stokBibit.reduce((s, r) => s + r.totalStok, 0);
-    const totalMasuk = summary.reports.reduce((s, r) => s + r.report.totals.totalMasuk, 0);
-    const totalMati = summary.survivalRate.reduce((s, r) => s + r.mati, 0);
+    const isCoord = state.currentUser?.role === 'coordinator';
+
+    let totalStok, totalMasuk, totalKeluar, totalMati, survivalPct;
+    if (isCoord) {
+      totalStok = summary.stokBibit.reduce((s, r) => s + r.totalStok, 0);
+      totalMasuk = summary.reports.reduce((s, r) => s + r.report.totals.totalMasuk, 0);
+      totalKeluar = summary.reports.reduce((s, r) => s + r.report.totals.totalKeluar, 0);
+      totalMati = summary.survivalRate.reduce((s, r) => s + r.mati, 0);
+      survivalPct = summary.avgSurvival;
+    } else {
+      const own = summary.reports.find((r) => r.nursery.id === state.currentUser?.nurseryId);
+      const ownSurv = summary.survivalRate.find((r) => r.nurseryId === state.currentUser?.nurseryId);
+      totalStok = own ? own.report.totals.stokAkhir : 0;
+      totalMasuk = own ? own.report.totals.totalMasuk : 0;
+      totalKeluar = own ? own.report.totals.totalKeluar : 0;
+      totalMati = own ? own.report.totals.mati : 0;
+      survivalPct = ownSurv ? ownSurv.pctSurvival : 100;
+    }
 
     document.getElementById('kpiTotalStok').textContent = fmtNum(totalStok);
     document.getElementById('kpiTotalMasuk').textContent = fmtNum(totalMasuk);
+    document.getElementById('kpiTotalKeluar').textContent = fmtNum(totalKeluar);
     document.getElementById('kpiTotalMati').textContent = fmtNum(totalMati);
-    document.getElementById('kpiSurvival').textContent = `${summary.avgSurvival}%`;
+    document.getElementById('kpiSurvival').textContent = `${survivalPct}%`;
 
     const wrap = document.getElementById('reportTableWrap');
     const sheet = state.reportSheet;
@@ -484,6 +519,15 @@
     document.getElementById('reportMonth').value = state.reportMonth;
     document.getElementById('baseMonth').value = state.reportMonth;
     document.getElementById('syncUrlInput').value = window.ASRI_DB.getSyncUrl();
+
+    // Toggle lihat/sembunyikan password di layar login
+    document.getElementById('btnTogglePassword').addEventListener('click', () => {
+      const passInput = document.getElementById('loginPassword');
+      const btn = document.getElementById('btnTogglePassword');
+      const isHidden = passInput.type === 'password';
+      passInput.type = isHidden ? 'text' : 'password';
+      btn.textContent = isHidden ? '🙈' : '👁️';
+    });
 
     // Login Form
     document.getElementById('loginForm').addEventListener('submit', async (e) => {
