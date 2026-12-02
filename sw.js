@@ -1,4 +1,4 @@
-const CACHE_NAME = 'asri-persemaian-v18';
+const CACHE_NAME = 'asri-persemaian-v19';
 const ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const ASSETS = [
   './reports.js',
   './app.js',
   './manifest.json',
+  './logo-asri.png',
   './icon.svg',
   './icon-192.png',
   './icon-512.png'
