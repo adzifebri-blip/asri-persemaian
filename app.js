@@ -11,7 +11,15 @@
   function getUsers() {
     try {
       const saved = JSON.parse(localStorage.getItem('asri_users_v1') || 'null');
-      if (Array.isArray(saved) && saved.length) return saved;
+      if (Array.isArray(saved) && saved.length) {
+        if (!localStorage.getItem('asri_users_cleaned_v1')) {
+          const cleaned = saved.filter((u) => u.username !== 'superadmin' && u.username !== 'kepala_satong');
+          localStorage.setItem('asri_users_v1', JSON.stringify(cleaned));
+          localStorage.setItem('asri_users_cleaned_v1', '1');
+          return cleaned;
+        }
+        return saved;
+      }
     } catch (_) {}
     return window.ASRI_DATA.USERS;
   }
@@ -884,9 +892,23 @@
     const wrap = document.getElementById('userListWrap');
     if (!wrap) return;
     const users = getUsers();
-    wrap.innerHTML = `<table><thead><tr><th>Username</th><th>Nama</th><th>Role</th><th>Lokasi</th></tr></thead><tbody>${users
-      .map((u) => `<tr><td><code>${escapeHtml(u.username)}</code></td><td>${escapeHtml(u.name)}</td><td>${escapeHtml(u.role)}</td><td>${escapeHtml(u.nurseryId === 'all' ? 'Semua' : getNurseryShort(u.nurseryId))}</td></tr>`)
+    wrap.innerHTML = `<table><thead><tr><th>Username</th><th>Nama</th><th>Role</th><th>Lokasi</th><th>Aksi</th></tr></thead><tbody>${users
+      .map(
+        (u) => `<tr><td><code>${escapeHtml(u.username)}</code></td><td>${escapeHtml(u.name)}</td><td>${escapeHtml(u.role)}</td><td>${escapeHtml(u.nurseryId === 'all' ? 'Semua' : getNurseryShort(u.nurseryId))}</td><td>${u.username !== 'koordinator' ? `<button type="button" class="btn btn-danger" style="padding:4px 8px;font-size:0.75rem;" data-del-user="${escapeHtml(u.username)}">Hapus</button>` : '-'}</td></tr>`
+      )
       .join('')}</tbody></table>`;
+
+    wrap.querySelectorAll('[data-del-user]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const uname = btn.dataset.delUser;
+        if (!confirm(`Hapus akun ${uname}?`)) return;
+        const next = getUsers().filter((u) => u.username !== uname);
+        saveUsers(next);
+        renderUsersList();
+        applyRolePermissions(state.currentUser);
+        showToast(`Akun ${uname} dihapus.`);
+      });
+    });
   }
 
   async function enterApp(user) {
