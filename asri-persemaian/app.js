@@ -77,7 +77,7 @@
       .replace(/"/g, '&quot;');
   }
 
-  function switchView(viewName) {
+  async function switchView(viewName) {
     state.currentView = viewName;
     document.querySelectorAll('.nav-tab, .bottom-nav-item').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.view === viewName);
@@ -86,8 +86,18 @@
       sec.classList.toggle('hidden', sec.id !== `view-${viewName}`);
     });
     if (viewName === 'input') updateHeroNursery();
-    if (viewName === 'dashboard') renderDashboard();
-    if (viewName === 'history') renderHistory();
+    if (viewName === 'dashboard') {
+      if (isOnline() && window.ASRI_DB.getSyncUrl()) {
+        await window.ASRI_DB.pullFromCloud().catch(() => {});
+      }
+      renderDashboard();
+    }
+    if (viewName === 'history') {
+      if (isOnline() && window.ASRI_DB.getSyncUrl()) {
+        await window.ASRI_DB.pullFromCloud().catch(() => {});
+      }
+      renderHistory();
+    }
     if (viewName === 'settings') renderSpeciesChips();
   }
 

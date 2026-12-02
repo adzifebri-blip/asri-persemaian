@@ -1,4 +1,4 @@
-const CACHE_NAME = 'asri-persemaian-v6';
+const CACHE_NAME = 'asri-persemaian-v7';
 const ASSETS = [
   './',
   './index.html',
@@ -30,7 +30,19 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') return;
+  const url = new URL(event.request.url);
+  // Jangan cache request ke Google Apps Script
+  if (url.origin !== self.location.origin) return;
+
+  // Network-first: ambil versi terbaru saat online, pakai cache saat offline
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request))
+    fetch(event.request)
+      .then((res) => {
+        const clone = res.clone();
+        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        return res;
+      })
+      .catch(() => caches.match(event.request))
   );
 });
