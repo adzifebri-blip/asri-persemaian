@@ -3,7 +3,7 @@
 
 window.ASRI_DATA = {
   // Tempel URL Web App Google Apps Script di sini jika ingin langsung terhubung di semua HP
-  DEFAULT_SYNC_URL: '',
+  DEFAULT_SYNC_URL: 'https://script.google.com/macros/s/AKfycbzZguK8tFU04UFFv6nY6mN8T6kgsDsLJnfBRQz_eyOFuTndA6xojEzNZ7LLPOKIx9ep/exec',
 
   USERS: [
     { username: 'koordinator', password: 'asri2026', name: 'Koordinator Persemaian', role: 'coordinator', nurseryId: 'all' },
