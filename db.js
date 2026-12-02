@@ -1,0 +1,1003 @@
+// Offline-first IndexedDB storage & automatic monthly rollover calculation engine
+
+(function () {
+  const DB_NAME = 'asri_persemaian_db';
+  const DB_VERSION = 2;
+  let dbInstance = null;
+
+  function openDB() {
+    if (dbInstance) return Promise.resolve(dbInstance);
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        const upgradeTx = e.target.transaction;
+        if (!db.objectStoreNames.contains('species')) {
+          db.createObjectStore('species', { keyPath: 'name' });
+        }
+        if (!db.objectStoreNames.contains('transactions')) {
+          const txStore = db.createObjectStore('transactions', { keyPath: 'id' });
+          txStore.createIndex('monthKey', 'monthKey', { unique: false });
+          txStore.createIndex('nurseryId', 'nurseryId', { unique: false });
+          txStore.createIndex('type', 'type', { unique: false });
+          txStore.createIndex('batchId', 'batchId', { unique: false });
+          txStore.createIndex('bedId', 'bedId', { unique: false });
+        } else {
+          const txStore = upgradeTx.objectStore('transactions');
+          if (!txStore.indexNames.contains('type')) txStore.createIndex('type', 'type', { unique: false });
+          if (!txStore.indexNames.contains('batchId')) txStore.createIndex('batchId', 'batchId', { unique: false });
+          if (!txStore.indexNames.contains('bedId')) txStore.createIndex('bedId', 'bedId', { unique: false });
+        }
+        if (!db.objectStoreNames.contains('baseStocks')) {
+          // key: `${nurseryId}__${species}` -> { key, nurseryId, species, baseMonth, qty }
+          db.createObjectStore('baseStocks', { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains('meta')) {
+          db.createObjectStore('meta', { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains('beds')) {
+          const bedStore = db.createObjectStore('beds', { keyPath: 'id' });
+          bedStore.createIndex('nurseryId', 'nurseryId', { unique: false });
+        }
+        if (!db.objectStoreNames.contains('batches')) {
+          const batchStore = db.createObjectStore('batches', { keyPath: 'id' });
+          batchStore.createIndex('nurseryId', 'nurseryId', { unique: false });
+          batchStore.createIndex('species', 'species', { unique: false });
+        }
+        if (!db.objectStoreNames.contains('maintenance')) {
+          const maintStore = db.createObjectStore('maintenance', { keyPath: 'id' });
+          maintStore.createIndex('monthKey', 'monthKey', { unique: false });
+          maintStore.createIndex('nurseryId', 'nurseryId', { unique: false });
+        }
+        if (!db.objectStoreNames.contains('auditLogs')) {
+          const auditStore = db.createObjectStore('auditLogs', { keyPath: 'id' });
+          auditStore.createIndex('createdAt', 'createdAt', { unique: false });
+          auditStore.createIndex('targetId', 'targetId', { unique: false });
+        }
+        if (!db.objectStoreNames.contains('sources')) {
+          db.createObjectStore('sources', { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = (e) => {
+        dbInstance = e.target.result;
+        resolve(dbInstance);
+      };
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  function withStore(storeName, mode, fn) {
+    return openDB().then(
+      (db) =>
+        new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, mode);
+          const store = tx.objectStore(storeName);
+          const result = fn(store);
+          tx.oncomplete = () => resolve(result?._result ?? result);
+          tx.onerror = () => reject(tx.error);
+        })
+    );
+  }
+
+  function getAll(storeName) {
+    return openDB().then(
+      (db) =>
+        new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
+          const req = tx.objectStore(storeName).getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => reject(req.error);
+        })
+    );
+  }
+
+  function getOne(storeName, key) {
+    return openDB().then(
+      (db) =>
+        new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
+          const req = tx.objectStore(storeName).get(key);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => reject(req.error);
+        })
+    );
+  }
+
+  function uid() {
+    return 'tx_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+  }
+
+  async function ensureSourcesSeeded() {
+    const existing = await getAll('sources');
+    if (existing.length) return;
+    const sources = window.ASRI_DATA.SEED_SOURCES || [];
+    if (!sources.length) return;
+    await withStore('sources', 'readwrite', (store) => {
+      sources.forEach((s) => store.put({ ...s, active: true }));
+    });
+  }
+
+  async function createAutoSnapshot() {
+    try {
+      const json = await exportBackupJSON();
+      localStorage.setItem('asri_auto_backup_latest', json);
+      localStorage.setItem('asri_auto_backup_at', new Date().toISOString());
+    } catch (_) {}
+  }
+
+  async function initSeedIfEmpty() {
+    await ensureSourcesSeeded();
+    const initialized = await getOne('meta', 'seeded_v3');
+    if (initialized) {
+      await createAutoSnapshot();
+      return;
+    }
+
+    // Bersihkan seed v1 lama jika ada agar otomatis terisi data lengkap Nov 2026
+    const db = await openDB();
+    await Promise.all(
+      ['species', 'transactions', 'baseStocks', 'meta'].map(
+        (name) =>
+          new Promise((resolve, reject) => {
+            const tx = db.transaction(name, 'readwrite');
+            tx.objectStore(name).clear();
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error);
+          })
+      )
+    );
+
+    const { DEFAULT_SPECIES, SEED_MONTH, SEED_INITIAL_STOCKS, SEED_TRANSACTIONS } = window.ASRI_DATA;
+
+    await withStore('species', 'readwrite', (store) => {
+      DEFAULT_SPECIES.forEach((name, idx) => {
+        store.put({ name, order: idx + 1, createdAt: new Date().toISOString() });
+      });
+    });
+
+    await withStore('baseStocks', 'readwrite', (store) => {
+      Object.entries(SEED_INITIAL_STOCKS).forEach(([nurseryId, speciesMap]) => {
+        Object.entries(speciesMap).forEach(([species, qty]) => {
+          store.put({
+            key: `${nurseryId}__${species}`,
+            nurseryId,
+            species,
+            baseMonth: SEED_MONTH,
+            qty: Number(qty) || 0
+          });
+        });
+      });
+    });
+
+    await withStore('transactions', 'readwrite', (store) => {
+      SEED_TRANSACTIONS.forEach((item) => {
+        const monthKey = item.date.slice(0, 7);
+        store.put({
+          id: uid(),
+          ...item,
+          monthKey,
+          syncStatus: 'synced',
+          createdAt: new Date().toISOString()
+        });
+      });
+    });
+
+    await withStore('meta', 'readwrite', (store) => {
+      store.put({ key: 'seeded_v3', value: true });
+    });
+  }
+
+  async function listSpecies() {
+    const rows = await getAll('species');
+    return rows.sort((a, b) => a.name.localeCompare(b.name, 'id'));
+  }
+
+  async function addSpecies(names) {
+    const list = Array.isArray(names) ? names : [names];
+    const clean = list.map((s) => s.trim()).filter(Boolean);
+    if (!clean.length) return 0;
+    const existing = new Set((await listSpecies()).map((s) => s.name.toLowerCase()));
+    let added = 0;
+    await withStore('species', 'readwrite', (store) => {
+      clean.forEach((name) => {
+        if (!existing.has(name.toLowerCase())) {
+          existing.add(name.toLowerCase());
+          store.put({ name, createdAt: new Date().toISOString() });
+          added++;
+        }
+      });
+    });
+    return added;
+  }
+
+  async function setBaseStock(nurseryId, species, baseMonth, qty) {
+    await addSpecies(species);
+    return withStore('baseStocks', 'readwrite', (store) => {
+      store.put({
+        key: `${nurseryId}__${species}`,
+        nurseryId,
+        species,
+        baseMonth,
+        qty: Number(qty) || 0
+      });
+    });
+  }
+
+  async function addTransaction(txInput, isOnline) {
+    await addSpecies(txInput.species);
+    const record = {
+      id: uid(),
+      date: txInput.date,
+      monthKey: txInput.date.slice(0, 7),
+      nurseryId: txInput.nurseryId,
+      species: txInput.species,
+      type: txInput.type, // 'masuk' | 'keluar' | 'mati' | 'opname'
+      category: txInput.category,
+      source: txInput.source || '',
+      bedId: txInput.bedId || '',
+      batchId: txInput.batchId || '',
+      condition: txInput.condition || '',
+      qty: Number(txInput.qty) || 0,
+      recorder: txInput.recorder || 'Staf Lapangan',
+      userId: txInput.userId || '',
+      notes: txInput.notes || '',
+      photoData: txInput.photoData || '',
+      syncStatus: isOnline ? 'synced' : 'pending',
+      createdAt: new Date().toISOString()
+    };
+    await withStore('transactions', 'readwrite', (store) => {
+      store.put(record);
+    });
+    return record;
+  }
+
+  async function addTransfer({ date, fromNurseryId, toNurseryId, species, qty, recorder, userId, bedId, batchId, condition, photoData, notes }, isOnline) {
+    const outTx = await addTransaction(
+      {
+        date,
+        nurseryId: fromNurseryId,
+        species,
+        type: 'keluar',
+        category: 'persemaian_lain',
+        bedId,
+        batchId,
+        condition,
+        qty,
+        recorder,
+        userId,
+        photoData,
+        notes: `Kirim ke ${getNurseryShort(toNurseryId)}${notes ? ' - ' + notes : ''}`
+      },
+      isOnline
+    );
+    const inTx = await addTransaction(
+      {
+        date,
+        nurseryId: toNurseryId,
+        species,
+        type: 'masuk',
+        category: 'persemaian_lain',
+        source: 'persemaian_lain',
+        batchId,
+        condition,
+        qty,
+        recorder,
+        userId,
+        photoData,
+        notes: `Terima dari ${getNurseryShort(fromNurseryId)}${notes ? ' - ' + notes : ''}`
+      },
+      isOnline
+    );
+    return [outTx, inTx];
+  }
+
+  async function getAvailableStock(nurseryId, species, targetMonth) {
+    const report = await getMonthlyNurseryReport(nurseryId, targetMonth);
+    const row = report.allRows.find((r) => r.species.toLowerCase() === species.trim().toLowerCase());
+    return row ? row.stokAkhir : 0;
+  }
+
+  function getNurseryShort(id) {
+    const found = window.ASRI_DATA.NURSERIES.find((n) => n.id === id);
+    return found ? found.shortName : id;
+  }
+
+  async function deleteTransaction(id) {
+    return withStore('transactions', 'readwrite', (store) => {
+      store.delete(id);
+    });
+  }
+
+  async function voidTransaction(id, reason, user) {
+    const existing = await getOne('transactions', id);
+    if (!existing) return false;
+    const voided = {
+      ...existing,
+      deleted: true,
+      voidReason: reason,
+      voidBy: user?.name || user?.username || 'Petugas',
+      voidAt: new Date().toISOString()
+    };
+    await withStore('transactions', 'readwrite', (s) => s.put(voided));
+    await addAuditLog({
+      action: 'void_transaction',
+      targetType: 'transaction',
+      targetId: id,
+      userId: user?.username || '',
+      userName: user?.name || '',
+      reason,
+      detail: `${existing.nurseryId} | ${existing.species} | ${existing.type} ${existing.qty}`
+    });
+    const url = getSyncUrl();
+    if (url) {
+      await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'voidTransaction', id, reason, voidBy: voided.voidBy })
+      }).catch(() => {});
+    }
+    return true;
+  }
+
+  async function listTransactions(includeVoided = false) {
+    const rows = await getAll('transactions');
+    const filtered = includeVoided ? rows : rows.filter((r) => !r.deleted);
+    return filtered.sort((a, b) => (b.date + (b.createdAt || '')).localeCompare(a.date + (a.createdAt || '')));
+  }
+
+  async function syncPending() {
+    const all = await getAll('transactions');
+    const pending = all.filter((t) => t.syncStatus === 'pending');
+    if (!pending.length) return 0;
+
+    const url = getSyncUrl();
+    if (url) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'syncTransactions', transactions: pending })
+      });
+      if (!res.ok) throw new Error('Gagal mengirim data ke Google Sheets');
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || 'Sync ditolak oleh Google Sheets');
+    }
+
+    await withStore('transactions', 'readwrite', (store) => {
+      pending.forEach((t) => {
+        store.put({ ...t, syncStatus: 'synced', syncedAt: new Date().toISOString() });
+      });
+    });
+    localStorage.setItem('asri_last_sync', new Date().toISOString());
+    return pending.length;
+  }
+
+  function getSyncUrl() {
+    return (localStorage.getItem('asri_sync_url') || window.ASRI_DATA.DEFAULT_SYNC_URL || '').trim();
+  }
+
+  function setSyncUrl(url) {
+    localStorage.setItem('asri_sync_url', (url || '').trim());
+  }
+
+  async function testSyncUrl(url) {
+    const clean = (url || '').trim();
+    if (!clean) throw new Error('URL belum diisi.');
+    const res = await fetch(`${clean}?action=ping`);
+    if (!res.ok) throw new Error('Tidak dapat menghubungi Web App.');
+    const data = await res.json();
+    if (!data.ok) throw new Error('Respon server tidak valid.');
+    return data;
+  }
+
+  async function pullFromCloud() {
+    const url = getSyncUrl();
+    if (!url) return { pulledTx: 0, pulledSpecies: 0 };
+
+    const res = await fetch(`${url}?action=pull`);
+    if (!res.ok) throw new Error('Gagal mengambil data dari Google Sheets');
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'Gagal membaca data cloud');
+
+    let pulledSpecies = 0;
+    if (Array.isArray(data.species) && data.species.length) {
+      pulledSpecies = await addSpecies(data.species.map((s) => s.name));
+    }
+
+    let pulledTx = 0;
+    let conflicts = 0;
+    if (Array.isArray(data.transactions)) {
+      const localTx = await getAll('transactions');
+      const localMap = new Map(localTx.map((t) => [t.id, t]));
+      const toInsert = [];
+      data.transactions.forEach((t) => {
+        if (!t.id) return;
+        const local = localMap.get(t.id);
+        if (!local) {
+          toInsert.push({ ...t, syncStatus: 'synced' });
+        } else if (local.syncStatus === 'pending' && local.updatedAt && t.updatedAt && local.updatedAt !== t.updatedAt) {
+          conflicts++;
+        }
+      });
+      if (toInsert.length) {
+        await withStore('transactions', 'readwrite', (store) => {
+          toInsert.forEach((t) => store.put(t));
+        });
+        pulledTx = toInsert.length;
+      }
+      if (Array.isArray(data.deletedIds) && data.deletedIds.length) {
+        const delSet = new Set(data.deletedIds);
+        await withStore('transactions', 'readwrite', (store) => {
+          localTx.forEach((lt) => {
+            if (delSet.has(lt.id) && lt.syncStatus === 'synced' && !lt.deleted) {
+              store.put({ ...lt, deleted: true, voidReason: lt.voidReason || 'Dibatalkan di server' });
+            }
+          });
+        });
+      }
+    }
+    if (conflicts > 0) {
+      localStorage.setItem('asri_sync_conflicts', String(conflicts));
+    }
+    localStorage.setItem('asri_last_sync', new Date().toISOString());
+    return { pulledTx, pulledSpecies, conflicts };
+  }
+
+  async function pushSpeciesToCloud(names) {
+    const url = getSyncUrl();
+    if (!url || !names.length) return;
+    await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'addSpecies', names })
+    }).catch(() => {});
+  }
+
+  async function deleteRemoteTransaction(id) {
+    const url = getSyncUrl();
+    if (!url) return;
+    await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'deleteTransaction', id })
+    }).catch(() => {});
+  }
+
+  /**
+   * Menghitung rekap bulanan otomatis untuk 1 persemaian pada `targetMonth` (YYYY-MM).
+   * Stok Awal otomatis dihitung dari baseStock + seluruh transaksi sebelum `targetMonth`.
+   */
+  async function getMonthlyNurseryReport(nurseryId, targetMonth) {
+    const [speciesList, allTx, allBase] = await Promise.all([
+      listSpecies(),
+      getAll('transactions'),
+      getAll('baseStocks')
+    ]);
+
+    const baseMap = new Map();
+    allBase
+      .filter((b) => b.nurseryId === nurseryId)
+      .forEach((b) => baseMap.set(b.species, b));
+
+    const nurseryTx = allTx.filter((t) => t.nurseryId === nurseryId && !t.deleted);
+
+    const rows = speciesList.map((sp) => {
+      const name = sp.name;
+      const base = baseMap.get(name);
+      let stokAwal = 0;
+
+      if (base) {
+        if (base.baseMonth <= targetMonth) {
+          stokAwal = base.qty;
+        }
+      }
+
+      // Rollover otomatis: tambahkan semua transaksi sebelum targetMonth (dan >= baseMonth jika ada)
+      nurseryTx.forEach((t) => {
+        if (t.species !== name) return;
+        if (t.monthKey < targetMonth && (!base || t.monthKey >= base.baseMonth)) {
+          if (t.type === 'masuk') stokAwal += t.qty;
+          else if (t.type === 'keluar' || t.type === 'mati') stokAwal -= t.qty;
+          else if (t.type === 'opname') stokAwal += t.qty;
+        }
+      });
+
+      const inCats = {
+        disemai_cabutan: 0,
+        bibit_pasien: 0,
+        bibit_sahut: 0,
+        umkm: 0,
+        persemaian_lain: 0
+      };
+      const outCats = {
+        reboisasi: 0,
+        gtf: 0,
+        lain_lain: 0,
+        persemaian_lain: 0
+      };
+      let mati = 0;
+      let opnameAdj = 0;
+      let siapTanamDelta = 0;
+      const notesArr = [];
+
+      // Hitung kesiapan tanam kumulatif sampai targetMonth
+      nurseryTx.forEach((t) => {
+        if (t.species !== name || t.monthKey > targetMonth) return;
+        if (t.condition === 'siap_tanam') {
+          if (t.type === 'masuk' || t.type === 'opname') siapTanamDelta += t.qty;
+          else if (t.type === 'keluar' || t.type === 'mati') siapTanamDelta -= t.qty;
+        }
+        if (t.monthKey !== targetMonth) return;
+        if (t.type === 'masuk' && inCats[t.category] !== undefined) {
+          inCats[t.category] += t.qty;
+        } else if (t.type === 'keluar' && outCats[t.category] !== undefined) {
+          outCats[t.category] += t.qty;
+        } else if (t.type === 'mati') {
+          mati += t.qty;
+        } else if (t.type === 'opname') {
+          opnameAdj += t.qty;
+        }
+        if (t.notes) notesArr.push(t.notes);
+      });
+
+      const totalMasuk = Object.values(inCats).reduce((a, b) => a + b, 0);
+      const totalKeluar = Object.values(outCats).reduce((a, b) => a + b, 0);
+      const mutasiMasuk = inCats.persemaian_lain;
+      const mutasiKeluar = outCats.persemaian_lain;
+      const masukReguler = totalMasuk - mutasiMasuk;
+      const keluarReguler = totalKeluar - mutasiKeluar;
+      const stokAkhir = Math.max(0, stokAwal + masukReguler + mutasiMasuk - keluarReguler - mati - mutasiKeluar + opnameAdj);
+      const siapTanam = Math.min(stokAkhir, Math.max(0, siapTanamDelta));
+      const belumSiapTanam = Math.max(0, stokAkhir - siapTanam);
+
+      return {
+        species: name,
+        stokAwal,
+        inCats,
+        totalMasuk,
+        masukReguler,
+        mutasiMasuk,
+        outCats,
+        totalKeluar,
+        keluarReguler,
+        mutasiKeluar,
+        mati,
+        opnameAdj,
+        stokAkhir,
+        siapTanam,
+        belumSiapTanam,
+        notes: [...new Set(notesArr)].join('; ')
+      };
+    });
+
+    // Filter baris yang punya aktivitas atau stok > 0 agar tabel rapi, atau tampilkan semua jika diminta
+    const activeRows = rows.filter(
+      (r) => r.stokAwal > 0 || r.totalMasuk > 0 || r.totalKeluar > 0 || r.mati > 0 || r.stokAkhir > 0
+    );
+
+    const totals = activeRows.reduce(
+      (acc, r) => {
+        acc.stokAwal += r.stokAwal;
+        acc.disemai_cabutan += r.inCats.disemai_cabutan;
+        acc.bibit_pasien += r.inCats.bibit_pasien;
+        acc.bibit_sahut += r.inCats.bibit_sahut;
+        acc.umkm += r.inCats.umkm;
+        acc.in_persemaian_lain += r.inCats.persemaian_lain;
+        acc.totalMasuk += r.totalMasuk;
+        acc.masukReguler += r.masukReguler;
+        acc.mutasiMasuk += r.mutasiMasuk;
+        acc.reboisasi += r.outCats.reboisasi;
+        acc.gtf += r.outCats.gtf;
+        acc.lain_lain += r.outCats.lain_lain;
+        acc.out_persemaian_lain += r.outCats.persemaian_lain;
+        acc.totalKeluar += r.totalKeluar;
+        acc.keluarReguler += r.keluarReguler;
+        acc.mutasiKeluar += r.mutasiKeluar;
+        acc.mati += r.mati;
+        acc.stokAkhir += r.stokAkhir;
+        acc.siapTanam += r.siapTanam;
+        acc.belumSiapTanam += r.belumSiapTanam;
+        return acc;
+      },
+      {
+        stokAwal: 0,
+        disemai_cabutan: 0,
+        bibit_pasien: 0,
+        bibit_sahut: 0,
+        umkm: 0,
+        in_persemaian_lain: 0,
+        totalMasuk: 0,
+        masukReguler: 0,
+        mutasiMasuk: 0,
+        reboisasi: 0,
+        gtf: 0,
+        lain_lain: 0,
+        out_persemaian_lain: 0,
+        totalKeluar: 0,
+        keluarReguler: 0,
+        mutasiKeluar: 0,
+        mati: 0,
+        stokAkhir: 0,
+        siapTanam: 0,
+        belumSiapTanam: 0
+      }
+    );
+
+    return { rows: activeRows, allRows: rows, totals };
+  }
+
+  async function getCombinedSummary(targetMonth) {
+    const nurseries = window.ASRI_DATA.NURSERIES;
+    const reports = await Promise.all(
+      nurseries.map(async (n) => ({
+        nursery: n,
+        report: await getMonthlyNurseryReport(n.id, targetMonth)
+      }))
+    );
+
+    const stokBibit = reports.map(({ nursery, report }) => ({
+      nurseryId: nursery.id,
+      lokasi: nursery.name,
+      shortName: nursery.shortName,
+      disemai_cabutan: report.totals.disemai_cabutan,
+      bibit_pasien: report.totals.bibit_pasien,
+      bibit_sahut: report.totals.bibit_sahut,
+      umkm: report.totals.umkm,
+      totalStok: report.totals.stokAkhir
+    }));
+
+    const survivalRate = reports
+      .filter(({ nursery }) => !nursery.inactiveInSurvival)
+      .map(({ nursery, report }) => {
+        const totalHidup = report.totals.stokAkhir;
+        const mati = report.totals.mati;
+        const hasActivity = report.totals.stokAwal > 0 || report.totals.totalMasuk > 0 || report.totals.totalKeluar > 0 || mati > 0;
+        if (!hasActivity || totalHidup + mati === 0) {
+          return {
+            nurseryId: nursery.id,
+            lokasi: nursery.name,
+            totalBibit: totalHidup,
+            mati,
+            pctMati: null,
+            pctSurvival: null,
+            available: false
+          };
+        }
+        const pctMati = totalHidup > 0 ? (mati / totalHidup) * 100 : 100;
+        const pctSurvival = Math.max(0, 100 - pctMati);
+        return {
+          nurseryId: nursery.id,
+          lokasi: nursery.name,
+          totalBibit: totalHidup,
+          mati,
+          pctMati: Number(pctMati.toFixed(2)),
+          pctSurvival: Number(pctSurvival.toFixed(2)),
+          available: true
+        };
+      });
+
+    const validRates = survivalRate.filter((r) => r.available);
+    const avgSurvival =
+      validRates.length > 0
+        ? Number((validRates.reduce((s, r) => s + r.pctSurvival, 0) / validRates.length).toFixed(2))
+        : null;
+
+    return { reports, stokBibit, survivalRate, avgSurvival };
+  }
+
+  async function listBeds(nurseryId) {
+    const rows = await getAll('beds');
+    const filtered = nurseryId && nurseryId !== 'all' ? rows.filter((b) => b.nurseryId === nurseryId) : rows;
+    return filtered.sort((a, b) => (a.code || '').localeCompare(b.code || '', 'id'));
+  }
+
+  async function saveBed(bed) {
+    const record = {
+      id: bed.id || 'bed_' + Date.now().toString(36),
+      code: (bed.code || '').trim(),
+      nurseryId: bed.nurseryId,
+      capacity: Number(bed.capacity) || 0,
+      species: (bed.species || '').trim(),
+      status: bed.status || 'aktif',
+      updatedAt: new Date().toISOString()
+    };
+    await withStore('beds', 'readwrite', (s) => s.put(record));
+    return record;
+  }
+
+  async function listBatches(nurseryId) {
+    const rows = await getAll('batches');
+    const filtered = nurseryId && nurseryId !== 'all' ? rows.filter((b) => b.nurseryId === nurseryId) : rows;
+    return filtered.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  }
+
+  async function saveBatch(batch) {
+    const record = {
+      id: batch.id || 'batch_' + Date.now().toString(36),
+      batchCode: (batch.batchCode || '').trim(),
+      nurseryId: batch.nurseryId,
+      species: (batch.species || '').trim(),
+      bedId: batch.bedId || '',
+      source: batch.source || '',
+      sowDate: batch.sowDate || '',
+      condition: batch.condition || 'belum_siap_tanam',
+      createdAt: batch.createdAt || new Date().toISOString()
+    };
+    await withStore('batches', 'readwrite', (s) => s.put(record));
+    return record;
+  }
+
+  async function listMaintenance(nurseryId) {
+    const rows = await getAll('maintenance');
+    const filtered = nurseryId && nurseryId !== 'all' ? rows.filter((m) => m.nurseryId === nurseryId) : rows;
+    return filtered.sort((a, b) => (b.date + (b.createdAt || '')).localeCompare(a.date + (a.createdAt || '')));
+  }
+
+  async function addMaintenance(entry, isOnline) {
+    const record = {
+      id: 'mnt_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+      date: entry.date,
+      monthKey: entry.date.slice(0, 7),
+      nurseryId: entry.nurseryId,
+      bedId: entry.bedId || '',
+      species: entry.species || '',
+      activityType: entry.activityType,
+      recorder: entry.recorder || '',
+      userId: entry.userId || '',
+      notes: entry.notes || '',
+      photoData: entry.photoData || '',
+      syncStatus: isOnline ? 'synced' : 'pending',
+      createdAt: new Date().toISOString()
+    };
+    await withStore('maintenance', 'readwrite', (s) => s.put(record));
+    return record;
+  }
+
+  async function listAuditLogs() {
+    const rows = await getAll('auditLogs');
+    return rows.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  }
+
+  async function addAuditLog({ action, targetType, targetId, userId, userName, reason, detail }) {
+    const record = {
+      id: 'aud_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+      action,
+      targetType,
+      targetId,
+      userId: userId || '',
+      userName: userName || '',
+      reason: reason || '',
+      detail: detail || '',
+      createdAt: new Date().toISOString()
+    };
+    await withStore('auditLogs', 'readwrite', (s) => s.put(record));
+    return record;
+  }
+
+  async function listSources() {
+    const rows = await getAll('sources');
+    return rows.filter((s) => s.active !== false);
+  }
+
+  async function addSource(label) {
+    const clean = (label || '').trim();
+    if (!clean) return null;
+    const id = clean.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    const record = { id, label: clean, active: true };
+    await withStore('sources', 'readwrite', (s) => s.put(record));
+    return record;
+  }
+
+  async function exportBackupJSON() {
+    const [species, transactions, baseStocks, beds, batches, maintenance, auditLogs, sources] = await Promise.all([
+      getAll('species'),
+      getAll('transactions'),
+      getAll('baseStocks'),
+      getAll('beds'),
+      getAll('batches'),
+      getAll('maintenance'),
+      getAll('auditLogs'),
+      getAll('sources')
+    ]);
+    return JSON.stringify(
+      {
+        schemaVersion: DB_VERSION,
+        exportedAt: new Date().toISOString(),
+        species,
+        transactions,
+        baseStocks,
+        beds,
+        batches,
+        maintenance,
+        auditLogs,
+        sources
+      },
+      null,
+      2
+    );
+  }
+
+  async function importBackupJSON(jsonText) {
+    const data = JSON.parse(jsonText);
+    if (!Array.isArray(data.transactions) || !Array.isArray(data.species)) {
+      throw new Error('Format file backup tidak valid.');
+    }
+    await withStore('species', 'readwrite', (s) => data.species.forEach((x) => s.put(x)));
+    await withStore('transactions', 'readwrite', (s) => data.transactions.forEach((x) => s.put(x)));
+    if (Array.isArray(data.baseStocks)) {
+      await withStore('baseStocks', 'readwrite', (s) => data.baseStocks.forEach((x) => s.put(x)));
+    }
+    if (Array.isArray(data.beds)) {
+      await withStore('beds', 'readwrite', (s) => data.beds.forEach((x) => s.put(x)));
+    }
+    if (Array.isArray(data.batches)) {
+      await withStore('batches', 'readwrite', (s) => data.batches.forEach((x) => s.put(x)));
+    }
+    if (Array.isArray(data.maintenance)) {
+      await withStore('maintenance', 'readwrite', (s) => data.maintenance.forEach((x) => s.put(x)));
+    }
+    if (Array.isArray(data.auditLogs)) {
+      await withStore('auditLogs', 'readwrite', (s) => data.auditLogs.forEach((x) => s.put(x)));
+    }
+    if (Array.isArray(data.sources)) {
+      await withStore('sources', 'readwrite', (s) => data.sources.forEach((x) => s.put(x)));
+    }
+  }
+
+  async function resetToSeed() {
+    const db = await openDB();
+    await Promise.all(
+      ['species', 'transactions', 'baseStocks', 'meta'].map(
+        (name) =>
+          new Promise((resolve, reject) => {
+            const tx = db.transaction(name, 'readwrite');
+            tx.objectStore(name).clear();
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error);
+          })
+      )
+    );
+    await initSeedIfEmpty();
+  }
+
+  async function getStockLedgerBreakdown(targetMonth, nurseryFilter = 'all') {
+    const allTx = await getAll('transactions');
+    const filtered = allTx.filter(
+      (t) => !t.deleted && t.monthKey <= targetMonth && (nurseryFilter === 'all' || t.nurseryId === nurseryFilter)
+    );
+
+    const bedMap = new Map();
+    const batchMap = new Map();
+
+    filtered.forEach((t) => {
+      const sign = t.type === 'masuk' || t.type === 'opname' ? 1 : -1;
+      const bedKey = `${t.nurseryId}__${t.bedId || 'Tanpa Bedeng'}__${t.species}`;
+      if (!bedMap.has(bedKey)) {
+        bedMap.set(bedKey, {
+          nurseryId: t.nurseryId,
+          bedId: t.bedId || 'Tanpa Bedeng',
+          species: t.species,
+          stokAkhir: 0,
+          siapTanam: 0
+        });
+      }
+      const bEntry = bedMap.get(bedKey);
+      bEntry.stokAkhir += sign * t.qty;
+      if (t.condition === 'siap_tanam') bEntry.siapTanam += sign * t.qty;
+
+      if (t.batchId) {
+        const batchKey = `${t.nurseryId}__${t.batchId}__${t.species}`;
+        if (!batchMap.has(batchKey)) {
+          batchMap.set(batchKey, {
+            nurseryId: t.nurseryId,
+            batchId: t.batchId,
+            species: t.species,
+            bedId: t.bedId || '-',
+            condition: t.condition || 'belum_siap_tanam',
+            stokAkhir: 0
+          });
+        }
+        batchMap.get(batchKey).stokAkhir += sign * t.qty;
+      }
+    });
+
+    const byBed = Array.from(bedMap.values())
+      .map((x) => ({
+        ...x,
+        stokAkhir: Math.max(0, x.stokAkhir),
+        siapTanam: Math.max(0, Math.min(x.stokAkhir, x.siapTanam)),
+        belumSiapTanam: Math.max(0, x.stokAkhir - Math.max(0, x.siapTanam))
+      }))
+      .filter((x) => x.stokAkhir > 0);
+
+    const byBatch = Array.from(batchMap.values())
+      .map((x) => ({ ...x, stokAkhir: Math.max(0, x.stokAkhir) }))
+      .filter((x) => x.stokAkhir > 0);
+
+    return { byBed, byBatch };
+  }
+
+  async function addStockAdjustment({ nurseryId, species, date, deltaQty, reason, recorder, userId }, isOnline) {
+    const tx = await addTransaction(
+      {
+        date,
+        nurseryId,
+        species,
+        type: 'opname',
+        category: 'opname',
+        qty: Number(deltaQty) || 0,
+        recorder,
+        userId,
+        notes: `Penyesuaian Stok (Opname): ${reason}`
+      },
+      isOnline
+    );
+    await addAuditLog({
+      action: 'stock_adjustment',
+      targetType: 'transaction',
+      targetId: tx.id,
+      userId,
+      userName: recorder,
+      reason,
+      detail: `${nurseryId} | ${species} | delta: ${deltaQty}`
+    });
+    return tx;
+  }
+
+  async function syncMaintenancePending() {
+    const all = await getAll('maintenance');
+    const pending = all.filter((m) => m.syncStatus === 'pending');
+    if (!pending.length) return 0;
+    const url = getSyncUrl();
+    if (url) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'syncMaintenance', maintenance: pending })
+      });
+      if (!res.ok) throw new Error('Gagal sinkronisasi pemeliharaan');
+    }
+    await withStore('maintenance', 'readwrite', (store) => {
+      pending.forEach((m) => store.put({ ...m, syncStatus: 'synced' }));
+    });
+    return pending.length;
+  }
+
+  window.ASRI_DB = {
+    initSeedIfEmpty,
+    createAutoSnapshot,
+    listSpecies,
+    addSpecies,
+    setBaseStock,
+    addTransaction,
+    addTransfer,
+    getAvailableStock,
+    deleteTransaction,
+    voidTransaction,
+    listTransactions,
+    listBeds,
+    saveBed,
+    listBatches,
+    saveBatch,
+    listMaintenance,
+    addMaintenance,
+    syncMaintenancePending,
+    listAuditLogs,
+    addAuditLog,
+    listSources,
+    addSource,
+    syncPending,
+    getSyncUrl,
+    setSyncUrl,
+    testSyncUrl,
+    pullFromCloud,
+    pushSpeciesToCloud,
+    deleteRemoteTransaction,
+    getMonthlyNurseryReport,
+    getCombinedSummary,
+    getStockLedgerBreakdown,
+    addStockAdjustment,
+    exportBackupJSON,
+    importBackupJSON,
+    resetToSeed
+  };
+})();
