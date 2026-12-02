@@ -6,7 +6,9 @@ window.ASRI_DATA = {
   DEFAULT_SYNC_URL: 'https://script.google.com/macros/s/AKfycbzZguK8tFU04UFFv6nY6mN8T6kgsDsLJnfBRQz_eyOFuTndA6xojEzNZ7LLPOKIx9ep/exec',
 
   USERS: [
+    { username: 'superadmin', password: 'asriadmin2026', name: 'Super Admin ASRI', role: 'super_admin', nurseryId: 'all' },
     { username: 'koordinator', password: 'asri2026', name: 'Koordinator Persemaian', role: 'coordinator', nurseryId: 'all' },
+    { username: 'kepala_satong', password: 'kepala123', name: 'Kepala Laman Satong', role: 'head', nurseryId: 'laman_satong' },
     { username: 'staf_satong', password: 'satong123', name: 'Staf Laman Satong', role: 'staff', nurseryId: 'laman_satong' },
     { username: 'staf_klinik', password: 'klinik123', name: 'Staf Belakang Klinik', role: 'staff', nurseryId: 'belakang_klinik' },
     { username: 'staf_sedahan', password: 'sedahan123', name: 'Staf Sedahan Jaya', role: 'staff', nurseryId: 'sedahan_jaya' }
@@ -31,6 +33,33 @@ window.ASRI_DATA = {
     { id: 'gtf', label: 'GTF' },
     { id: 'lain_lain', label: 'Lain-lain / Adopsi' },
     { id: 'persemaian_lain', label: 'Persemaian Lain' }
+  ],
+
+  SEED_SOURCES: [
+    { id: 'penyemaian_sendiri', label: 'Penyemaian sendiri' },
+    { id: 'bibit_cabutan', label: 'Bibit cabutan' },
+    { id: 'bibit_pasien', label: 'Bibit pasien' },
+    { id: 'pembelian', label: 'Pembelian' },
+    { id: 'bantuan', label: 'Bantuan' },
+    { id: 'sumber_lainnya', label: 'Sumber lainnya' }
+  ],
+
+  MAINTENANCE_TYPES: [
+    { id: 'penyiraman', label: 'Penyiraman' },
+    { id: 'pemupukan', label: 'Pemupukan' },
+    { id: 'hama_penyakit', label: 'Pengendalian hama dan penyakit' },
+    { id: 'pembersihan_gulma', label: 'Pembersihan gulma' },
+    { id: 'perbaikan_bedeng', label: 'Perbaikan bedeng' },
+    { id: 'perbaikan_paranet', label: 'Perbaikan paranet' },
+    { id: 'lainnya', label: 'Kegiatan pemeliharaan lainnya' }
+  ],
+
+  SEED_CONDITIONS: [
+    { id: 'belum_siap_tanam', label: 'Belum siap tanam' },
+    { id: 'siap_tanam', label: 'Siap tanam' },
+    { id: 'sehat', label: 'Sehat' },
+    { id: 'kurang_sehat', label: 'Kurang sehat' },
+    { id: 'afkir', label: 'Afkir' }
   ],
 
   DEFAULT_SPECIES: [
