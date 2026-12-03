@@ -378,7 +378,13 @@
   }
 
   function getSyncUrl() {
-    return (localStorage.getItem('asri_sync_url') || window.ASRI_DATA.DEFAULT_SYNC_URL || '').trim();
+    const oldDefault = 'https://script.google.com/macros/s/AKfycbzZguK8tFU04UFFv6nY6mN8T6kgsDsLJnfBRQz_eyOFuTndA6xojEzNZ7LLPOKIx9ep/exec';
+    const saved = (localStorage.getItem('asri_sync_url') || '').trim();
+    if (saved === oldDefault) {
+      localStorage.removeItem('asri_sync_url');
+      return (window.ASRI_DATA.DEFAULT_SYNC_URL || '').trim();
+    }
+    return (saved || window.ASRI_DATA.DEFAULT_SYNC_URL || '').trim();
   }
 
   function setSyncUrl(url) {
@@ -449,24 +455,38 @@
         await withStore('beds', 'readwrite', (store) => newBeds.forEach((b) => store.put(b)));
       }
     }
+    let pulledTs = 0;
     if (Array.isArray(data.timesheets)) {
       const localTs = await getAll('timesheets');
       const localMap = new Map(localTs.map((t) => [t.id, t]));
       const toPut = data.timesheets.filter((t) => {
         const loc = localMap.get(t.id);
-        return !loc || (loc.syncStatus === 'synced' && (t.updatedAt || '') > (loc.updatedAt || ''));
+        const normMonth = t.date ? String(t.date).slice(0, 7) : String(t.monthKey || '').slice(0, 7);
+        return !loc || (loc.syncStatus === 'synced' && ((t.updatedAt || '') > (loc.updatedAt || '') || loc.monthKey !== normMonth));
       });
       if (toPut.length) {
         await withStore('timesheets', 'readwrite', (store) => {
-          toPut.forEach((t) => store.put({ ...t, syncStatus: 'synced' }));
+          toPut.forEach((t) => {
+            const normMonth = t.date ? String(t.date).slice(0, 7) : String(t.monthKey || '').slice(0, 7);
+            store.put({ ...t, monthKey: normMonth, syncStatus: 'synced' });
+          });
         });
+        pulledTs = toPut.length;
+      }
+      const remoteTsIds = new Set(data.timesheets.map((t) => t.id));
+      const toRemove = localTs.filter((loc) => loc.syncStatus === 'synced' && !remoteTsIds.has(loc.id));
+      if (toRemove.length) {
+        await withStore('timesheets', 'readwrite', (store) => {
+          toRemove.forEach((loc) => store.delete(loc.id));
+        });
+        pulledTs += toRemove.length;
       }
     }
     if (conflicts > 0) {
       localStorage.setItem('asri_sync_conflicts', String(conflicts));
     }
     localStorage.setItem('asri_last_sync', new Date().toISOString());
-    return { pulledTx, pulledSpecies, conflicts };
+    return { pulledTx, pulledSpecies, pulledTs, conflicts };
   }
 
   async function pushSpeciesToCloud(names) {
@@ -981,6 +1001,7 @@
       position: (entry.position || 'Staf Harian Persemaian').trim(),
       nurseryId: entry.nurseryId,
       description: (entry.description || '').trim(),
+      signatureData: entry.signatureData || '',
       syncStatus: isOnline ? 'synced' : 'pending',
       createdAt: entry.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString()
@@ -992,13 +1013,30 @@
   async function listTimesheets(monthKey, userIdFilter = 'all', nurseryFilter = 'all') {
     const rows = await getAll('timesheets');
     return rows
-      .filter(
-        (r) =>
-          (!monthKey || r.monthKey === monthKey) &&
+      .filter((r) => {
+        const rowMonth = r.date ? String(r.date).slice(0, 7) : r.monthKey;
+        return (
+          (!monthKey || rowMonth === monthKey || r.monthKey === monthKey) &&
           (userIdFilter === 'all' || r.userId === userIdFilter) &&
           (nurseryFilter === 'all' || r.nurseryId === nurseryFilter)
-      )
+        );
+      })
       .sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  async function deleteTimesheetEntry(id, isOnlineNow) {
+    await withStore('timesheets', 'readwrite', (store) => store.delete(id));
+    const url = getSyncUrl();
+    if (isOnlineNow && url) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'deleteTimesheet', id })
+      });
+      if (!res.ok) throw new Error('Gagal menghapus timesheet di server');
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || 'Hapus ditolak oleh Google Sheets');
+    }
   }
 
   async function syncTimesheetsPending() {
@@ -1013,6 +1051,8 @@
         body: JSON.stringify({ action: 'syncTimesheets', timesheets: pending })
       });
       if (!res.ok) throw new Error('Gagal sinkronisasi timesheet');
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || 'Timesheet ditolak oleh Google Sheets');
     }
     await withStore('timesheets', 'readwrite', (store) => {
       pending.forEach((t) => store.put({ ...t, syncStatus: 'synced' }));
@@ -1032,6 +1072,8 @@
         body: JSON.stringify({ action: 'syncMaintenance', maintenance: pending })
       });
       if (!res.ok) throw new Error('Gagal sinkronisasi pemeliharaan');
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || 'Pemeliharaan ditolak oleh Google Sheets');
     }
     await withStore('maintenance', 'readwrite', (store) => {
       pending.forEach((m) => store.put({ ...m, syncStatus: 'synced' }));
@@ -1059,6 +1101,7 @@
     addMaintenance,
     syncMaintenancePending,
     saveTimesheetEntry,
+    deleteTimesheetEntry,
     listTimesheets,
     syncTimesheetsPending,
     listAuditLogs,
