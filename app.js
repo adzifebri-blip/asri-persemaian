@@ -12,11 +12,17 @@
     try {
       const saved = JSON.parse(localStorage.getItem('asri_users_v1') || 'null');
       if (Array.isArray(saved) && saved.length) {
-        if (!localStorage.getItem('asri_users_cleaned_v1')) {
-          const cleaned = saved.filter((u) => u.username !== 'superadmin' && u.username !== 'kepala_satong');
-          localStorage.setItem('asri_users_v1', JSON.stringify(cleaned));
-          localStorage.setItem('asri_users_cleaned_v1', '1');
-          return cleaned;
+        if (!localStorage.getItem('asri_users_named_v2')) {
+          const oldDefaults = new Set(['superadmin', 'kepala_satong', 'staf_satong', 'staf_klinik', 'staf_sedahan']);
+          const kept = saved.filter((u) => !oldDefaults.has(u.username));
+          const map = new Map(kept.map((u) => [u.username, u]));
+          window.ASRI_DATA.USERS.forEach((def) => {
+            if (!map.has(def.username)) map.set(def.username, def);
+          });
+          const migrated = Array.from(map.values());
+          localStorage.setItem('asri_users_v1', JSON.stringify(migrated));
+          localStorage.setItem('asri_users_named_v2', '1');
+          return migrated;
         }
         return saved;
       }
@@ -605,9 +611,10 @@
     if (sheet === 'timesheet') {
       const users = getUsers();
       const staffCandidates = isCoord ? users : users.filter((u) => u.username === state.currentUser?.username);
-      const selectedUserId = state.tsFilterUserId || (staffCandidates[0]?.username || 'staf_satong');
+      const selectedUserId = state.tsFilterUserId || (staffCandidates.find((u) => u.role === 'staff')?.username || staffCandidates[0]?.username || 'alamsyah');
       const selectedUser = users.find((u) => u.username === selectedUserId) || { username: selectedUserId, name: selectedUserId };
-      const entries = await window.ASRI_DB.listTimesheets(state.reportMonth, selectedUserId, 'all');
+      let entries = await window.ASRI_DB.listTimesheets(state.reportMonth, 'all', 'all');
+      entries = entries.filter((e) => e.userId === selectedUserId || (selectedUserId === 'joniardi' && e.userId === 'staf_sedahan'));
       const [y, m] = state.reportMonth.split('-').map(Number);
       const daysInMonth = new Date(y, m, 0).getDate();
       const daysId = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];

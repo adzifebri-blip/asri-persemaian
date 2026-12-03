@@ -3,13 +3,15 @@
 
 window.ASRI_DATA = {
   // Tempel URL Web App Google Apps Script di sini jika ingin langsung terhubung di semua HP
-  DEFAULT_SYNC_URL: 'https://script.google.com/macros/s/AKfycbzZguK8tFU04UFFv6nY6mN8T6kgsDsLJnfBRQz_eyOFuTndA6xojEzNZ7LLPOKIx9ep/exec',
+  DEFAULT_SYNC_URL: 'https://script.google.com/macros/s/AKfycbzwdnMVbV1CJKCh8lYsrA3ISNsB3Sz4CctgqEUkW9cuxgsIsdij12dfF8dd7j-JhSN6/exec',
 
   USERS: [
     { username: 'koordinator', password: 'asri2026', name: 'Koordinator Persemaian', role: 'coordinator', nurseryId: 'all' },
-    { username: 'staf_satong', password: 'satong123', name: 'Staf Laman Satong', role: 'staff', nurseryId: 'laman_satong' },
-    { username: 'staf_klinik', password: 'klinik123', name: 'Staf Belakang Klinik', role: 'staff', nurseryId: 'belakang_klinik' },
-    { username: 'staf_sedahan', password: 'sedahan123', name: 'Staf Sedahan Jaya', role: 'staff', nurseryId: 'sedahan_jaya' }
+    { username: 'sahril', password: 'sahril123', name: 'Sahril', role: 'staff', nurseryId: 'belakang_klinik' },
+    { username: 'alamsyah', password: 'alamsyah123', name: 'Alamsyah', role: 'staff', nurseryId: 'laman_satong' },
+    { username: 'novianti', password: 'novianti123', name: 'Novianti', role: 'staff', nurseryId: 'laman_satong' },
+    { username: 'apriyadi', password: 'apriyadi123', name: 'Apriyadi', role: 'staff', nurseryId: 'laman_satong' },
+    { username: 'joniardi', password: 'joniardi123', name: 'Joniardi', role: 'staff', nurseryId: 'sedahan_jaya' }
   ],
 
   NURSERIES: [
