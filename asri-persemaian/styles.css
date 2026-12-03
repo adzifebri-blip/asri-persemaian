@@ -1251,10 +1251,14 @@ tr.total-row td {
     top: 0;
     bottom: 0;
     transform: translateX(-100%);
+    visibility: hidden;
+    box-shadow: none;
     width: 260px !important;
   }
   .sidebar.mobile-open {
     transform: translateX(0);
+    visibility: visible;
+    box-shadow: 4px 0 20px rgba(15, 23, 42, 0.25);
   }
   .ov-bottom-grid {
     grid-template-columns: 1fr;
