@@ -1,4 +1,4 @@
-const CACHE_NAME = 'asri-persemaian-v21';
+const CACHE_NAME = 'asri-persemaian-v22';
 const ASSETS = [
   './',
   './index.html',

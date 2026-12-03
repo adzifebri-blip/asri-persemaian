@@ -1431,8 +1431,20 @@
         );
         document.getElementById('tsDescription').value = '';
         await renderMyTimesheetMonth();
+        let syncWarning = '';
+        if (isOnline() && window.ASRI_DB.getSyncUrl()) {
+          try {
+            await window.ASRI_DB.syncTimesheetsPending();
+          } catch (err) {
+            syncWarning = err.message || 'Gagal kirim ke Google Sheets';
+          }
+        }
         await updateNetworkUI();
-        showToast('📅 Timesheet harian tersimpan!');
+        if (syncWarning) {
+          showToast('⚠️ Timesheet tersimpan di HP, tapi gagal sync: ' + syncWarning);
+        } else {
+          showToast('📅 Timesheet harian tersimpan & tersinkron!');
+        }
       } finally {
         btn.disabled = false;
       }

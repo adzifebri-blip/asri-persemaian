@@ -1015,6 +1015,8 @@
         body: JSON.stringify({ action: 'syncTimesheets', timesheets: pending })
       });
       if (!res.ok) throw new Error('Gagal sinkronisasi timesheet');
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || 'Timesheet ditolak oleh Google Sheets');
     }
     await withStore('timesheets', 'readwrite', (store) => {
       pending.forEach((t) => store.put({ ...t, syncStatus: 'synced' }));
@@ -1034,6 +1036,8 @@
         body: JSON.stringify({ action: 'syncMaintenance', maintenance: pending })
       });
       if (!res.ok) throw new Error('Gagal sinkronisasi pemeliharaan');
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || 'Pemeliharaan ditolak oleh Google Sheets');
     }
     await withStore('maintenance', 'readwrite', (store) => {
       pending.forEach((m) => store.put({ ...m, syncStatus: 'synced' }));
