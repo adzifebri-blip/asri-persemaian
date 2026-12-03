@@ -303,22 +303,24 @@
       ? prevSummary.reports
       : prevSummary.reports.filter((r) => r.nursery.id === user.nurseryId);
     const prevTotal = prevReports.reduce((s, r) => s + r.report.totals.stokAkhir, 0);
+    const prevSiap = prevReports.reduce((s, r) => s + r.report.totals.siapTanam, 0);
 
     if (window.ASRI_REPORTS) {
       window.ASRI_REPORTS.drawBarChart(
         document.getElementById('ovChartTrend'),
+        [prevKey, monthKey],
         [
-          { label: prevKey, value: prevTotal, color: '#64748b' },
-          { label: monthKey, value: totals.stokAkhir, color: '#1b5e20' }
+          { label: 'Total Stok Hidup', color: '#1b5e20', data: [prevTotal, totals.stokAkhir] },
+          { label: 'Siap Tanam', color: '#43a047', data: [prevSiap, totals.siapTanam] }
         ]
       );
       window.ASRI_REPORTS.drawBarChart(
         document.getElementById('ovChartNursery'),
-        reports.map((r, idx) => ({
-          label: r.nursery.shortName,
-          value: r.report.totals.stokAkhir,
-          color: ['#1b5e20', '#2563eb', '#d97706'][idx % 3]
-        }))
+        reports.map((r) => r.nursery.shortName),
+        [
+          { label: 'Stok Hidup', color: '#1b5e20', data: reports.map((r) => r.report.totals.stokAkhir) },
+          { label: 'Siap Tanam', color: '#2563eb', data: reports.map((r) => r.report.totals.siapTanam) }
+        ]
       );
     }
 
