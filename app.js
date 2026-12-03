@@ -66,6 +66,16 @@
       staff: 'Staf Lapangan'
     };
     document.getElementById('userRoleSubtitle').textContent = `${user.name} (${roleLabels[user.role] || user.role})`;
+    const sbUserName = document.getElementById('sidebarUserName');
+    const sbUserRole = document.getElementById('sidebarUserRole');
+    if (sbUserName) sbUserName.textContent = user.name;
+    if (sbUserRole) sbUserRole.textContent = roleLabels[user.role] || user.role;
+
+    // Hak akses Sidebar (Koordinator vs Staf)
+    const coordOnlyNavs = new Set(['dashboard', 'data_bibit', 'data_persemaian', 'laporan', 'settings']);
+    document.querySelectorAll('#sidebarNav .sidebar-link').forEach((btn) => {
+      btn.classList.toggle('hidden', !isCoord && coordOnlyNavs.has(btn.dataset.nav));
+    });
 
     // Staf & Kepala Persemaian bisa melihat Input, Rekap (persemaiannya sendiri), dan Riwayat; Master & Data khusus Koordinator/Super Admin
     document.querySelectorAll('[data-view="dashboard"]').forEach((el) => el.classList.remove('hidden'));
@@ -159,6 +169,224 @@
       .replace(/'/g, '&#39;');
   }
 
+  function setInputMode(mode) {
+    document.querySelectorAll('#inputModeTabs .subtab').forEach((b) => {
+      b.classList.toggle('active', b.dataset.inputMode === mode);
+    });
+    document.getElementById('txCard')?.classList.toggle('hidden', mode !== 'tx');
+    document.getElementById('maintCard')?.classList.toggle('hidden', mode !== 'maint');
+    document.getElementById('timesheetCard')?.classList.toggle('hidden', mode !== 'timesheet');
+    if (mode === 'timesheet') renderMyTimesheetMonth();
+  }
+
+  function setReportSubtab(sheet) {
+    state.reportSheet = sheet;
+    document.querySelectorAll('#reportSubtabs .subtab').forEach((b) => {
+      b.classList.toggle('active', b.dataset.sheet === sheet);
+    });
+  }
+
+  function closeMobileSidebar() {
+    document.getElementById('appSidebar')?.classList.remove('mobile-open');
+    document.getElementById('sidebarOverlay')?.classList.add('hidden');
+  }
+
+  async function navigateByNavKey(navKey) {
+    const labels = {
+      overview: 'Dashboard',
+      input: 'Input Staf',
+      dashboard: 'Rekap Koordinator',
+      history: 'Riwayat Transaksi',
+      data_bibit: 'Data Bibit',
+      data_persemaian: 'Data Persemaian',
+      data_bedeng: 'Data Bedeng',
+      maint: 'Kegiatan Pemeliharaan',
+      distribusi: 'Distribusi Bibit',
+      timesheet: 'Timesheet Harian',
+      laporan: 'Laporan',
+      settings: 'Master & Pengaturan'
+    };
+    const title = labels[navKey] || 'Dashboard';
+    const bc = document.getElementById('breadcrumbTitle');
+    const hdr = document.getElementById('pageHeaderTitle');
+    if (bc) bc.textContent = title;
+    if (hdr) hdr.textContent = title;
+
+    document.querySelectorAll('#sidebarNav .sidebar-link').forEach((b) => {
+      b.classList.toggle('active', b.dataset.nav === navKey);
+    });
+    closeMobileSidebar();
+
+    const isCoord = isManagerRole(state.currentUser?.role);
+    if (navKey === 'overview') {
+      await switchView('overview');
+    } else if (navKey === 'input') {
+      await switchView('input');
+      setInputMode('tx');
+      updateFormForType('masuk');
+    } else if (navKey === 'maint') {
+      await switchView('input');
+      setInputMode('maint');
+    } else if (navKey === 'distribusi') {
+      await switchView('input');
+      setInputMode('tx');
+      updateFormForType('keluar');
+    } else if (navKey === 'timesheet') {
+      await switchView('input');
+      setInputMode('timesheet');
+    } else if (navKey === 'dashboard') {
+      setReportSubtab(isCoord ? 'stok_bibit' : state.currentUser?.nurseryId || 'laman_satong');
+      await switchView('dashboard');
+    } else if (navKey === 'data_persemaian') {
+      setReportSubtab(isCoord ? 'laman_satong' : state.currentUser?.nurseryId || 'laman_satong');
+      await switchView('dashboard');
+    } else if (navKey === 'data_bedeng') {
+      setReportSubtab('bedeng_batch');
+      await switchView('dashboard');
+    } else if (navKey === 'laporan') {
+      setReportSubtab(isCoord ? 'timesheet' : state.currentUser?.nurseryId || 'laman_satong');
+      await switchView('dashboard');
+      document.getElementById('btnExportXlsx')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else if (navKey === 'history') {
+      await switchView('history');
+    } else if (navKey === 'data_bibit') {
+      await switchView('settings');
+      document.getElementById('bulkSpeciesInput')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else if (navKey === 'settings') {
+      await switchView('settings');
+    }
+  }
+
+  async function renderOverviewDashboard() {
+    const user = state.currentUser || { name: 'Pengguna', role: 'staff', nurseryId: 'laman_satong' };
+    const isCoord = isManagerRole(user.role);
+    const monthKey = state.reportMonth || new Date().toISOString().slice(0, 7);
+    const summary = await window.ASRI_DB.getCombinedSummary(monthKey);
+    const reports = isCoord
+      ? summary.reports
+      : summary.reports.filter((r) => r.nursery.id === user.nurseryId);
+
+    const totals = reports.reduce(
+      (acc, r) => {
+        acc.stokAkhir += r.report.totals.stokAkhir;
+        acc.siapTanam += r.report.totals.siapTanam;
+        acc.totalMasuk += r.report.totals.totalMasuk;
+        acc.totalKeluar += r.report.totals.totalKeluar;
+        acc.mati += r.report.totals.mati;
+        return acc;
+      },
+      { stokAkhir: 0, siapTanam: 0, totalMasuk: 0, totalKeluar: 0, mati: 0 }
+    );
+
+    const nurseryObj = window.ASRI_DATA.NURSERIES.find((n) => n.id === user.nurseryId);
+    const ovScope = document.getElementById('ovWelcomeScope');
+    const ovTitle = document.getElementById('ovWelcomeTitle');
+    const ovBadge = document.getElementById('ovMonthBadge');
+    if (ovScope) ovScope.textContent = isCoord ? 'Seluruh Persemaian ASRI (3 Lokasi)' : (nurseryObj?.name || user.nurseryId);
+    if (ovTitle) ovTitle.textContent = `Selamat datang, ${user.name}!`;
+    const [y, m] = monthKey.split('-').map(Number);
+    const shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    if (ovBadge) ovBadge.textContent = `${shortMonths[(m || 1) - 1]} ${y}`;
+
+    document.getElementById('ovTotalStok').textContent = fmtNum(totals.stokAkhir);
+    document.getElementById('ovSiapTanam').textContent = fmtNum(totals.siapTanam);
+    document.getElementById('ovMasuk').textContent = fmtNum(totals.totalMasuk);
+    document.getElementById('ovKeluar').textContent = fmtNum(totals.totalKeluar);
+    document.getElementById('ovMati').textContent = fmtNum(totals.mati);
+    document.getElementById('ovNurseries').textContent = String(reports.length);
+
+    // Grafik Perkembangan Stok Bulanan (Nov vs Des dari DB aktual)
+    const prevDate = new Date(y, (m || 1) - 2, 1);
+    const prevKey = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+    const prevSummary = await window.ASRI_DB.getCombinedSummary(prevKey);
+    const prevReports = isCoord
+      ? prevSummary.reports
+      : prevSummary.reports.filter((r) => r.nursery.id === user.nurseryId);
+    const prevTotal = prevReports.reduce((s, r) => s + r.report.totals.stokAkhir, 0);
+
+    if (window.ASRI_REPORTS) {
+      window.ASRI_REPORTS.drawBarChart(
+        document.getElementById('ovChartTrend'),
+        [
+          { label: prevKey, value: prevTotal, color: '#64748b' },
+          { label: monthKey, value: totals.stokAkhir, color: '#1b5e20' }
+        ]
+      );
+      window.ASRI_REPORTS.drawBarChart(
+        document.getElementById('ovChartNursery'),
+        reports.map((r, idx) => ({
+          label: r.nursery.shortName,
+          value: r.report.totals.stokAkhir,
+          color: ['#1b5e20', '#2563eb', '#d97706'][idx % 3]
+        }))
+      );
+    }
+
+    // Rekap Stok per Jenis Tanaman (top 8 aktual)
+    const spMap = new Map();
+    reports.forEach((r) => {
+      r.report.rows.forEach((row) => {
+        const cur = spMap.get(row.species) || { species: row.species, stokAkhir: 0, siapTanam: 0 };
+        cur.stokAkhir += row.stokAkhir;
+        cur.siapTanam += row.siapTanam;
+        spMap.set(row.species, cur);
+      });
+    });
+    const topSpecies = Array.from(spMap.values())
+      .filter((s) => s.stokAkhir > 0)
+      .sort((a, b) => b.stokAkhir - a.stokAkhir)
+      .slice(0, 8);
+    const spBody = document.getElementById('ovSpeciesBody');
+    if (spBody) {
+      spBody.innerHTML = topSpecies.length
+        ? topSpecies
+            .map(
+              (s, i) => `<tr><td>${i + 1}</td><td><strong>${escapeHtml(s.species)}</strong></td><td>${fmtNum(s.stokAkhir)}</td><td>${fmtNum(s.siapTanam)}</td></tr>`
+            )
+            .join('')
+        : '<tr><td colspan="4" style="text-align:center;color:var(--slate-500)">Belum ada data stok</td></tr>';
+    }
+
+    // Aktivitas Transaksi Terbaru
+    const allTx = await window.ASRI_DB.listTransactions(false);
+    const visibleTx = (isCoord ? allTx : allTx.filter((t) => t.nurseryId === user.nurseryId || t.toNurseryId === user.nurseryId)).slice(0, 5);
+    const txListEl = document.getElementById('ovRecentTxList');
+    if (txListEl) {
+      txListEl.innerHTML = visibleTx.length
+        ? visibleTx
+            .map(
+              (t) => `<div class="ov-activity-item">
+                <div class="ov-act-ico">${t.type === 'masuk' ? '➕' : t.type === 'keluar' ? '📤' : t.type === 'mati' ? '🥀' : '⇄'}</div>
+                <div>
+                  <strong>${escapeHtml(t.species)} (${fmtNum(t.qty)} btg)</strong>
+                  <small>${escapeHtml(getNurseryShort(t.nurseryId))} · ${escapeHtml(t.recorder || '-')} · ${escapeHtml(t.date)}</small>
+                </div>
+              </div>`
+            )
+            .join('')
+        : '<div style="color:var(--slate-500);font-size:0.85rem;">Belum ada transaksi terbaru</div>';
+    }
+
+    // Kegiatan Pemeliharaan Terbaru
+    const maintRows = (await window.ASRI_DB.listMaintenance(isCoord ? 'all' : user.nurseryId)).slice(0, 4);
+    const mntListEl = document.getElementById('ovRecentMaintList');
+    if (mntListEl) {
+      mntListEl.innerHTML = maintRows.length
+        ? maintRows
+            .map(
+              (mItem) => `<div class="ov-activity-item">
+                <div class="ov-act-ico">🛠️</div>
+                <div>
+                  <strong>${escapeHtml(mItem.activityType)} ${mItem.species ? '— ' + escapeHtml(mItem.species) : ''}</strong>
+                  <small>${escapeHtml(getNurseryShort(mItem.nurseryId))} · ${escapeHtml(mItem.recorder || '-')} · ${escapeHtml(mItem.date)}</small>
+                </div>
+              </div>`
+            )
+            .join('')
+        : '<div style="color:var(--slate-500);font-size:0.85rem;">Belum ada kegiatan pemeliharaan</div>';
+    }
+  }
+
   async function switchView(viewName) {
     state.currentView = viewName;
     document.querySelectorAll('.nav-tab, .bottom-nav-item').forEach((btn) => {
@@ -167,6 +395,7 @@
     document.querySelectorAll('.view').forEach((sec) => {
       sec.classList.toggle('hidden', sec.id !== `view-${viewName}`);
     });
+    if (viewName === 'overview') await renderOverviewDashboard();
     if (viewName === 'input') updateHeroNursery();
     if (viewName === 'dashboard') {
       await renderDashboard();
@@ -344,6 +573,26 @@
     const syncPill = document.getElementById('syncPill');
     document.getElementById('pendingCount').textContent = pending;
     syncPill.classList.toggle('hidden', pending === 0);
+
+    const notifBadge = document.getElementById('notifBadge');
+    if (notifBadge) notifBadge.textContent = String(pending);
+    const sbNetDot = document.getElementById('sidebarNetDot');
+    const sbNetLbl = document.getElementById('sidebarNetLabel');
+    const sbLastSync = document.getElementById('sidebarLastSync');
+    if (sbNetDot) sbNetDot.style.background = online ? '#4ade80' : '#fca5a5';
+    if (sbNetLbl) sbNetLbl.textContent = online ? 'Online' : 'Offline Mode';
+    const lastSyncRaw = localStorage.getItem('asri_last_sync');
+    const lastSyncFmt = lastSyncRaw ? new Date(lastSyncRaw).toLocaleString('id-ID') : 'Belum pernah';
+    if (sbLastSync) sbLastSync.textContent = `Terakhir sinkron: ${lastSyncFmt}`;
+    const ovBadge = document.getElementById('ovSyncBadge');
+    const ovMeta = document.getElementById('ovSyncMeta');
+    if (ovBadge) {
+      ovBadge.classList.toggle('warn', pending > 0 || !online);
+      ovBadge.textContent = !online ? '📴 Mode Offline' : pending > 0 ? `⏳ ${pending} Menunggu Sinkron` : '✅ Data Aman';
+    }
+    if (ovMeta) {
+      ovMeta.textContent = `Terakhir sinkron: ${lastSyncFmt}`;
+    }
 
     if (online && pending > 0) {
       try {
@@ -1090,7 +1339,7 @@
     document.getElementById('appShell').classList.remove('hidden');
     applyRolePermissions(user);
     await refreshSourcesAndBeds();
-    switchView(isManagerRole(user.role) ? 'dashboard' : 'input');
+    await navigateByNavKey('overview');
     await renderRecentTransactions();
     await renderRecentMaintenance();
     await renderMyTimesheetMonth();
@@ -1105,6 +1354,7 @@
           await renderRecentTransactions();
           await renderMyTimesheetMonth();
           await updateHeroNursery();
+          if (state.currentView === 'overview') await renderOverviewDashboard();
           if (state.currentView === 'dashboard') await renderDashboard();
           showToast(`☁️ Sinkron: +${res.pulledTx} transaksi, +${res.pulledTs} timesheet`);
         }
@@ -1223,10 +1473,39 @@
       showToast(`✅ Password untuk ${uname} berhasil diperbarui (SHA-256).`);
     });
 
-    // Nav tabs & Android bottom nav
-    document.querySelectorAll('.nav-tab, .bottom-nav-item').forEach((btn) => {
-      btn.addEventListener('click', () => switchView(btn.dataset.view));
+    // Sidebar navigation, drawer & bottom nav
+    document.querySelectorAll('#sidebarNav .sidebar-link').forEach((btn) => {
+      btn.addEventListener('click', () => navigateByNavKey(btn.dataset.nav));
     });
+    document.querySelectorAll('.nav-tab, .bottom-nav-item').forEach((btn) => {
+      btn.addEventListener('click', () => navigateByNavKey(btn.dataset.view));
+    });
+    document.getElementById('btnToggleSidebar')?.addEventListener('click', () => {
+      const sb = document.getElementById('appSidebar');
+      const ov = document.getElementById('sidebarOverlay');
+      if (!sb) return;
+      if (window.innerWidth <= 900) {
+        const open = sb.classList.toggle('mobile-open');
+        ov?.classList.toggle('hidden', !open);
+      } else {
+        sb.classList.toggle('collapsed');
+      }
+    });
+    document.getElementById('sidebarOverlay')?.addEventListener('click', closeMobileSidebar);
+    document.getElementById('btnSidebarLogout')?.addEventListener('click', () => {
+      document.getElementById('btnLogout')?.click();
+    });
+    document.getElementById('btnOvSeeSpecies')?.addEventListener('click', () => {
+      navigateByNavKey(isManagerRole(state.currentUser?.role) ? 'dashboard' : 'data_bedeng');
+    });
+    document.getElementById('btnOvSeeHistory')?.addEventListener('click', () => navigateByNavKey('history'));
+    document.getElementById('btnOvAddMaint')?.addEventListener('click', () => navigateByNavKey('maint'));
+    document.getElementById('btnOvSyncNow')?.addEventListener('click', async () => {
+      await updateNetworkUI();
+      await handlePullCloud();
+      if (state.currentView === 'overview') await renderOverviewDashboard();
+    });
+    document.getElementById('btnNotifBell')?.addEventListener('click', handlePullCloud);
 
     document.getElementById('txNursery').addEventListener('change', updateHeroNursery);
     document.getElementById('txDate').addEventListener('change', updateHeroNursery);
@@ -1280,16 +1559,7 @@
 
     // Switch Transaksi Bibit vs Kegiatan Pemeliharaan vs Timesheet Harian
     document.querySelectorAll('#inputModeTabs .subtab').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const mode = btn.dataset.inputMode;
-        document.querySelectorAll('#inputModeTabs .subtab').forEach((b) => {
-          b.classList.toggle('active', b.dataset.inputMode === mode);
-        });
-        document.getElementById('txCard').classList.toggle('hidden', mode !== 'tx');
-        document.getElementById('maintCard').classList.toggle('hidden', mode !== 'maint');
-        document.getElementById('timesheetCard').classList.toggle('hidden', mode !== 'timesheet');
-        if (mode === 'timesheet') renderMyTimesheetMonth();
-      });
+      btn.addEventListener('click', () => setInputMode(btn.dataset.inputMode));
     });
 
     // Generate Batch Code otomatis
