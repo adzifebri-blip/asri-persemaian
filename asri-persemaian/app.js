@@ -160,7 +160,7 @@
       if (isOnline() && window.ASRI_DB.getSyncUrl()) {
         window.ASRI_DB.pullFromCloud()
           .then((res) => {
-            if (res && (res.pulledTx > 0 || res.pulledSpecies > 0) && state.currentView === 'dashboard') {
+            if (res && (res.pulledTx > 0 || res.pulledSpecies > 0 || res.pulledTs > 0) && state.currentView === 'dashboard') {
               renderDashboard();
             }
           })
@@ -1029,12 +1029,13 @@
     if (isOnline() && window.ASRI_DB.getSyncUrl()) {
       try {
         const res = await window.ASRI_DB.pullFromCloud();
-        if (res.pulledTx > 0 || res.pulledSpecies > 0) {
+        if (res.pulledTx > 0 || res.pulledSpecies > 0 || res.pulledTs > 0) {
           await refreshSpeciesList();
           await renderRecentTransactions();
+          await renderMyTimesheetMonth();
           await updateHeroNursery();
           if (state.currentView === 'dashboard') await renderDashboard();
-          showToast(`☁️ Sinkron: +${res.pulledTx} transaksi terbaru dari Google Sheets`);
+          showToast(`☁️ Sinkron: +${res.pulledTx} transaksi, +${res.pulledTs} timesheet`);
         }
       } catch (_) {}
     }
@@ -1111,7 +1112,8 @@
         await updateHeroNursery();
         if (state.currentView === 'dashboard') await renderDashboard();
         if (state.currentView === 'history') await renderHistory();
-        showToast(`✅ Selesai! +${res.pulledTx} transaksi, +${res.pulledSpecies} jenis baru.`);
+        if (state.currentView === 'timesheet') await renderMyTimesheetMonth();
+        showToast(`✅ Selesai! +${res.pulledTx} transaksi, +${res.pulledSpecies} jenis, +${res.pulledTs || 0} timesheet.`);
       } catch (err) {
         showToast('❌ ' + err.message);
       }

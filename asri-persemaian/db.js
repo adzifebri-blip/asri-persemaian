@@ -449,6 +449,7 @@
         await withStore('beds', 'readwrite', (store) => newBeds.forEach((b) => store.put(b)));
       }
     }
+    let pulledTs = 0;
     if (Array.isArray(data.timesheets)) {
       const localTs = await getAll('timesheets');
       const localMap = new Map(localTs.map((t) => [t.id, t]));
@@ -460,13 +461,14 @@
         await withStore('timesheets', 'readwrite', (store) => {
           toPut.forEach((t) => store.put({ ...t, syncStatus: 'synced' }));
         });
+        pulledTs = toPut.length;
       }
     }
     if (conflicts > 0) {
       localStorage.setItem('asri_sync_conflicts', String(conflicts));
     }
     localStorage.setItem('asri_last_sync', new Date().toISOString());
-    return { pulledTx, pulledSpecies, conflicts };
+    return { pulledTx, pulledSpecies, pulledTs, conflicts };
   }
 
   async function pushSpeciesToCloud(names) {
