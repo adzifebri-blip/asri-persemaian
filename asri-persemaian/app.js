@@ -72,7 +72,7 @@
       if (isCoord) {
         btn.classList.remove('hidden');
       } else {
-        btn.classList.toggle('hidden', btn.dataset.sheet !== user.nurseryId && btn.dataset.sheet !== 'bedeng_batch');
+        btn.classList.toggle('hidden', btn.dataset.sheet !== user.nurseryId && btn.dataset.sheet !== 'bedeng_batch' && btn.dataset.sheet !== 'timesheet');
       }
     });
     state.reportSheet = isCoord ? 'stok_bibit' : user.nurseryId;
@@ -85,6 +85,7 @@
     // Kunci persemaian jika login sebagai Staf
     const txNursery = document.getElementById('txNursery');
     const maintNursery = document.getElementById('maintNursery');
+    const tsNursery = document.getElementById('tsNursery');
     if (!isCoord && user.nurseryId !== 'all') {
       txNursery.value = user.nurseryId;
       txNursery.disabled = true;
@@ -92,17 +93,24 @@
         maintNursery.value = user.nurseryId;
         maintNursery.disabled = true;
       }
+      if (tsNursery) {
+        tsNursery.value = user.nurseryId;
+        tsNursery.disabled = true;
+      }
       document.getElementById('filterHistoryNursery').value = user.nurseryId;
       document.getElementById('filterHistoryNursery').disabled = true;
     } else {
       txNursery.disabled = false;
       if (maintNursery) maintNursery.disabled = false;
+      if (tsNursery) tsNursery.disabled = false;
       document.getElementById('filterHistoryNursery').disabled = false;
     }
 
     document.getElementById('txRecorder').value = user.name;
     const maintRec = document.getElementById('maintRecorder');
     if (maintRec) maintRec.value = user.name;
+    const tsStaff = document.getElementById('tsStaffName');
+    if (tsStaff) tsStaff.value = user.name;
 
     // Populate dropdown ubah password
     const passSelect = document.getElementById('passAccountSelect');
@@ -193,6 +201,7 @@
     document.getElementById('txToNursery').innerHTML = optionsHtml;
     document.getElementById('baseNursery').innerHTML = optionsHtml;
     document.getElementById('maintNursery').innerHTML = optionsHtml;
+    document.getElementById('tsNursery').innerHTML = optionsHtml;
     document.getElementById('bedNursery').innerHTML = optionsHtml;
     document.getElementById('newUserNursery').innerHTML = '<option value="all">Semua Persemaian</option>' + optionsHtml;
     document.getElementById('reportNurseryFilter').innerHTML = '<option value="all">Semua Lokasi</option>' + optionsHtml;
@@ -327,6 +336,7 @@
       try {
         const syncedCount = await window.ASRI_DB.syncPending();
         await window.ASRI_DB.syncMaintenancePending().catch(() => 0);
+        await window.ASRI_DB.syncTimesheetsPending().catch(() => 0);
         if (syncedCount > 0) {
           showToast(`✅ ${syncedCount} data offline berhasil disinkronkan!`);
           updateNetworkUI();
@@ -337,6 +347,7 @@
       }
     } else if (online) {
       await window.ASRI_DB.syncMaintenancePending().catch(() => 0);
+      await window.ASRI_DB.syncTimesheetsPending().catch(() => 0);
     }
 
     const pullBtn = document.getElementById('btnPullCloud');
@@ -583,6 +594,64 @@
 
     const wrap = document.getElementById('reportTableWrap');
     const sheet = state.reportSheet;
+
+    if (sheet === 'timesheet') {
+      const users = getUsers();
+      const staffCandidates = isCoord ? users : users.filter((u) => u.username === state.currentUser?.username);
+      const selectedUserId = state.tsFilterUserId || (staffCandidates[0]?.username || 'staf_satong');
+      const selectedUser = users.find((u) => u.username === selectedUserId) || { username: selectedUserId, name: selectedUserId };
+      const entries = await window.ASRI_DB.listTimesheets(state.reportMonth, selectedUserId, 'all');
+      const [y, m] = state.reportMonth.split('-').map(Number);
+      const daysInMonth = new Date(y, m, 0).getDate();
+      const daysId = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+      const entryMap = new Map(entries.map((e) => [e.date, e]));
+
+      let rowsHtml = '';
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dateStr = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const dayName = daysId[new Date(y, m - 1, d).getDay()];
+        const rec = entryMap.get(dateStr);
+        rowsHtml += `<tr>
+          <td>${d}</td>
+          <td>${dateStr}</td>
+          <td>${dayName}</td>
+          <td>${rec ? escapeHtml(rec.description) : '<span style="color:var(--slate-500)">-</span>'}</td>
+          <td>${rec ? '✓' : ''}</td>
+        </tr>`;
+      }
+
+      const staffOptions = staffCandidates
+        .map((u) => `<option value="${escapeHtml(u.username)}" ${u.username === selectedUserId ? 'selected' : ''}>${escapeHtml(u.name)} (${escapeHtml(u.username)})</option>`)
+        .join('');
+
+      wrap.innerHTML = `
+        <div class="toolbar" style="padding:10px;justify-content:space-between;background:#f8fafc;border-bottom:1px solid var(--slate-200);">
+          <div class="toolbar">
+            <label style="font-weight:700;font-size:0.85rem;">Pilih Staf:</label>
+            <select id="tsReportStaffSelect" style="padding:7px 10px;border:1px solid var(--slate-200);border-radius:8px;">${staffOptions}</select>
+          </div>
+          <button type="button" id="btnPrintTimesheetPdf" class="btn btn-primary" style="padding:8px 14px;font-size:0.84rem;">🖨️ Cetak / Simpan PDF Timesheet</button>
+        </div>
+        <table>
+          <thead><tr><th>No</th><th>Tanggal</th><th>Hari</th><th>Deskripsi Kegiatan</th><th>Paraf</th></tr></thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>`;
+
+      document.getElementById('tsReportStaffSelect').addEventListener('change', (e) => {
+        state.tsFilterUserId = e.target.value;
+        renderDashboard();
+      });
+      document.getElementById('btnPrintTimesheetPdf').addEventListener('click', () => {
+        const firstEntry = entries[0];
+        window.ASRI_REPORTS?.printStaffTimesheetPDF({
+          staffName: firstEntry?.staffName || selectedUser.name,
+          position: firstEntry?.position || 'Staf Harian Persemaian',
+          monthKey: state.reportMonth,
+          entries
+        });
+      });
+      return;
+    }
 
     if (sheet === 'bedeng_batch') {
       const ledger = await window.ASRI_DB.getStockLedgerBreakdown(state.reportMonth, nurseryF);
@@ -911,6 +980,40 @@
     });
   }
 
+  async function renderMyTimesheetMonth() {
+    const tbody = document.getElementById('tsMyMonthBody');
+    if (!tbody) return;
+    const dateVal = document.getElementById('tsDate')?.value || new Date().toISOString().slice(0, 10);
+    const monthKey = dateVal.slice(0, 7);
+    const uid = state.currentUser?.username || 'all';
+    const rows = await window.ASRI_DB.listTimesheets(monthKey, uid, 'all');
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:var(--slate-500)">Belum ada aktivitas bulan ini</td></tr>';
+      return;
+    }
+    const rowMap = new Map(rows.map((r) => [r.id, r]));
+    tbody.innerHTML = rows
+      .map(
+        (r) => `<tr>
+        <td>${r.date}</td>
+        <td>${escapeHtml(r.description)}</td>
+        <td><span class="badge badge-${r.syncStatus}">${r.syncStatus === 'synced' ? 'Tersinkron' : 'Menunggu'}</span></td>
+        <td><button type="button" class="btn btn-secondary" style="padding:4px 8px;font-size:0.75rem;" data-edit-ts="${escapeHtml(r.id)}">Edit</button></td>
+      </tr>`
+      )
+      .join('');
+    tbody.querySelectorAll('[data-edit-ts]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const r = rowMap.get(btn.dataset.editTs);
+        if (!r) return;
+        document.getElementById('tsDate').value = r.date;
+        document.getElementById('tsPosition').value = r.position || 'Staf Harian Persemaian';
+        document.getElementById('tsDescription').value = r.description;
+        showToast('Silakan ubah deskripsi lalu simpan.');
+      });
+    });
+  }
+
   async function enterApp(user) {
     document.getElementById('loginScreen').classList.add('hidden');
     document.getElementById('appShell').classList.remove('hidden');
@@ -919,6 +1022,7 @@
     switchView(isManagerRole(user.role) ? 'dashboard' : 'input');
     await renderRecentTransactions();
     await renderRecentMaintenance();
+    await renderMyTimesheetMonth();
     await updateHeroNursery();
     await updateNetworkUI();
 
@@ -947,6 +1051,7 @@
     const today = new Date().toISOString().slice(0, 10);
     document.getElementById('txDate').value = today;
     document.getElementById('maintDate').value = today;
+    document.getElementById('tsDate').value = today;
     document.getElementById('reportMonth').value = state.reportMonth;
     document.getElementById('baseMonth').value = today;
     document.getElementById('syncUrlInput').value = window.ASRI_DB.getSyncUrl();
@@ -1100,7 +1205,7 @@
     window.addEventListener('online', updateNetworkUI);
     window.addEventListener('offline', updateNetworkUI);
 
-    // Switch Transaksi Bibit vs Kegiatan Pemeliharaan
+    // Switch Transaksi Bibit vs Kegiatan Pemeliharaan vs Timesheet Harian
     document.querySelectorAll('#inputModeTabs .subtab').forEach((btn) => {
       btn.addEventListener('click', () => {
         const mode = btn.dataset.inputMode;
@@ -1109,6 +1214,8 @@
         });
         document.getElementById('txCard').classList.toggle('hidden', mode !== 'tx');
         document.getElementById('maintCard').classList.toggle('hidden', mode !== 'maint');
+        document.getElementById('timesheetCard').classList.toggle('hidden', mode !== 'timesheet');
+        if (mode === 'timesheet') renderMyTimesheetMonth();
       });
     });
 
@@ -1297,6 +1404,33 @@
         await renderRecentMaintenance();
         await updateNetworkUI();
         showToast('🛠️ Kegiatan pemeliharaan berhasil dicatat!');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // Submit Timesheet Harian Staf
+    document.getElementById('timesheetForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('btnSubmitTs');
+      btn.disabled = true;
+      try {
+        const saveAsSynced = isOnline() && !window.ASRI_DB.getSyncUrl();
+        await window.ASRI_DB.saveTimesheetEntry(
+          {
+            date: document.getElementById('tsDate').value,
+            nurseryId: document.getElementById('tsNursery').value,
+            userId: state.currentUser?.username || 'staf',
+            staffName: document.getElementById('tsStaffName').value.trim(),
+            position: document.getElementById('tsPosition').value.trim(),
+            description: document.getElementById('tsDescription').value.trim()
+          },
+          saveAsSynced
+        );
+        document.getElementById('tsDescription').value = '';
+        await renderMyTimesheetMonth();
+        await updateNetworkUI();
+        showToast('📅 Timesheet harian tersimpan!');
       } finally {
         btn.disabled = false;
       }
