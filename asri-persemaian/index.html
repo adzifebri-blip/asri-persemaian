@@ -38,49 +38,191 @@
     </div>
   </section>
 
-  <div id="appShell" class="hidden">
-  <header class="topbar">
-    <div class="topbar-row">
-      <div class="brand">
-        <div class="brand-icon"><img src="logo-asri.png" alt="Logo ASRI" style="width:100%;height:100%;object-fit:contain;background:#fff;border-radius:9px;padding:2px;" /></div>
-        <div>
-          <h1>ASRI Persemaian</h1>
-          <small id="userRoleSubtitle">Memuat akun...</small>
+  <div id="appShell" class="app-layout hidden">
+    <div id="sidebarOverlay" class="sidebar-overlay hidden"></div>
+
+    <!-- SIDEBAR NAVIGASI -->
+    <aside id="appSidebar" class="sidebar" aria-label="Navigasi Utama">
+      <div class="sidebar-brand">
+        <div class="sidebar-logo"><img src="logo-asri.png" alt="Logo ASRI" /></div>
+        <div class="sidebar-brand-text">
+          <strong>ASRI</strong>
+          <small>Nursery Management System</small>
         </div>
       </div>
-      <div class="status-bar">
-        <button id="networkPill" class="pill" title="Klik untuk simulasi mode Offline/Online">
-          <span class="dot"></span>
-          <span id="networkLabel">Online</span>
-        </button>
-        <button id="syncPill" class="pill pending hidden" title="Klik untuk sinkronkan data tertunda">
-          ⏳ <span id="pendingCount">0</span> Menunggu Sinkron
-        </button>
-        <button id="btnPullCloud" class="pill hidden" title="Tarik data terbaru dari Google Sheets">
-          🔄 Tarik Data
-        </button>
-        <button id="btnLogout" class="pill" title="Keluar / Ganti Akun">
-          🚪 Keluar
-        </button>
-      </div>
-    </div>
-  </header>
 
-  <main class="container">
-    <div id="installBanner" class="install-banner hidden">
-      <div>
-        <strong>📲 Pasang di Layar Utama Android</strong>
-        <small>Buka lebih cepat &amp; tetap jalan tanpa sinyal internet</small>
+      <div class="sidebar-user">
+        <div class="sidebar-avatar" aria-hidden="true">👤</div>
+        <div class="sidebar-user-info">
+          <strong id="sidebarUserName">Pengguna</strong>
+          <small id="sidebarUserRole">Memuat role...</small>
+        </div>
       </div>
-      <button type="button" id="btnInstallApp" class="btn btn-primary" style="padding: 8px 14px; font-size: 0.82rem;">Install</button>
-    </div>
 
-    <nav class="nav-tabs" role="tablist">
-      <button class="nav-tab active" data-view="input">📝 Input Staf</button>
-      <button class="nav-tab" data-view="dashboard">📊 Rekap Koordinator</button>
-      <button class="nav-tab" data-view="history">🕒 Riwayat</button>
-      <button class="nav-tab" data-view="settings">⚙️ Master &amp; Data</button>
-    </nav>
+      <nav class="sidebar-nav" id="sidebarNav">
+        <button type="button" class="sidebar-link active" data-nav="overview"><span class="sb-ico">🏠</span><span class="sb-txt">Dashboard</span></button>
+        <button type="button" class="sidebar-link" data-nav="input"><span class="sb-ico">✏️</span><span class="sb-txt">Input Staf</span></button>
+        <button type="button" class="sidebar-link" data-nav="dashboard"><span class="sb-ico">📊</span><span class="sb-txt">Rekap Koordinator</span></button>
+        <button type="button" class="sidebar-link" data-nav="history"><span class="sb-ico">🕒</span><span class="sb-txt">Riwayat Transaksi</span></button>
+        <button type="button" class="sidebar-link" data-nav="data_bibit"><span class="sb-ico">🌱</span><span class="sb-txt">Data Bibit</span></button>
+        <button type="button" class="sidebar-link" data-nav="data_persemaian"><span class="sb-ico">📍</span><span class="sb-txt">Data Persemaian</span></button>
+        <button type="button" class="sidebar-link" data-nav="data_bedeng"><span class="sb-ico">🪴</span><span class="sb-txt">Data Bedeng</span></button>
+        <button type="button" class="sidebar-link" data-nav="maint"><span class="sb-ico">🛠️</span><span class="sb-txt">Kegiatan Pemeliharaan</span></button>
+        <button type="button" class="sidebar-link" data-nav="distribusi"><span class="sb-ico">🚚</span><span class="sb-txt">Distribusi Bibit</span></button>
+        <button type="button" class="sidebar-link" data-nav="timesheet"><span class="sb-ico">📅</span><span class="sb-txt">Timesheet Harian</span></button>
+        <button type="button" class="sidebar-link" data-nav="laporan"><span class="sb-ico">📄</span><span class="sb-txt">Laporan</span></button>
+        <button type="button" class="sidebar-link" data-nav="settings"><span class="sb-ico">⚙️</span><span class="sb-txt">Master &amp; Pengaturan</span></button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-net-box" id="sidebarNetBox">
+          <div class="sidebar-net-row"><span class="dot" id="sidebarNetDot"></span> <strong id="sidebarNetLabel">Online</strong></div>
+          <small id="sidebarLastSync">Terakhir sinkron: -</small>
+        </div>
+        <button type="button" id="btnSidebarLogout" class="sidebar-logout">🚪 <span>Keluar</span></button>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar content-header">
+        <div class="topbar-row">
+          <div class="header-left">
+            <button type="button" id="btnToggleSidebar" class="sidebar-toggle-btn" title="Buka/Kecilkan Menu">☰</button>
+            <div class="header-title-wrap">
+              <div class="breadcrumb">🏠 <span class="bc-sep">›</span> <span id="breadcrumbTitle">Dashboard</span></div>
+              <h1 id="pageHeaderTitle">Dashboard</h1>
+              <small id="userRoleSubtitle">Memuat akun...</small>
+            </div>
+          </div>
+          <div class="status-bar">
+            <button id="networkPill" class="pill" title="Klik untuk simulasi mode Offline/Online">
+              <span class="dot"></span>
+              <span id="networkLabel">Online</span>
+            </button>
+            <button id="syncPill" class="pill pending hidden" title="Klik untuk sinkronkan data tertunda">
+              ⏳ <span id="pendingCount">0</span> Menunggu Sinkron
+            </button>
+            <button id="btnPullCloud" class="pill hidden" title="Tarik data terbaru dari Google Sheets">
+              🔄 Tarik Data
+            </button>
+            <button id="btnNotifBell" class="pill" title="Status & Notifikasi Sinkronisasi">
+              🔔 <span id="notifBadge">0</span>
+            </button>
+            <button id="btnLogout" class="pill" title="Keluar / Ganti Akun">
+              🚪 Keluar
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main class="container">
+        <div id="installBanner" class="install-banner hidden">
+          <div>
+            <strong>📲 Pasang di Layar Utama Android</strong>
+            <small>Buka lebih cepat &amp; tetap jalan tanpa sinyal internet</small>
+          </div>
+          <button type="button" id="btnInstallApp" class="btn btn-primary" style="padding: 8px 14px; font-size: 0.82rem;">Install</button>
+        </div>
+
+        <nav class="nav-tabs nav-tabs-legacy" role="tablist">
+          <button class="nav-tab" data-view="overview">🏠 Dashboard</button>
+          <button class="nav-tab" data-view="input">📝 Input Staf</button>
+          <button class="nav-tab" data-view="dashboard">📊 Rekap Koordinator</button>
+          <button class="nav-tab" data-view="history">🕒 Riwayat</button>
+          <button class="nav-tab" data-view="settings">⚙️ Master &amp; Data</button>
+        </nav>
+
+        <!-- VIEW 0: DASHBOARD UTAMA (OVERVIEW) -->
+        <section id="view-overview" class="view">
+          <div class="hero-nursery welcome-banner">
+            <div>
+              <small id="ovWelcomeScope">ASRI Nursery Management System</small>
+              <div class="hero-stock" id="ovWelcomeTitle" style="font-size:1.45rem;">Selamat datang!</div>
+              <small id="ovWelcomeSub" style="opacity:0.9;">Ringkasan stok aktual, aktivitas lapangan, dan sinkronisasi data.</small>
+            </div>
+            <div class="hero-badge" id="ovMonthBadge">Des 2026</div>
+          </div>
+
+          <div class="kpi-grid kpi-grid-6" id="ovKpiGrid">
+            <div class="kpi-card">
+              <small>Total Stok Hidup</small>
+              <strong id="ovTotalStok">0</strong>
+            </div>
+            <div class="kpi-card">
+              <small>Bibit Siap Tanam</small>
+              <strong id="ovSiapTanam" style="color:var(--green-800);">0</strong>
+            </div>
+            <div class="kpi-card">
+              <small>Total Bibit Masuk</small>
+              <strong id="ovMasuk" style="color:var(--blue-600);">0</strong>
+            </div>
+            <div class="kpi-card">
+              <small>Total Bibit Keluar</small>
+              <strong id="ovKeluar" style="color:var(--amber-600);">0</strong>
+            </div>
+            <div class="kpi-card">
+              <small>Total Bibit Mati</small>
+              <strong id="ovMati" style="color:var(--red-600);">0</strong>
+            </div>
+            <div class="kpi-card">
+              <small>Persemaian Aktif</small>
+              <strong id="ovNurseries">3</strong>
+            </div>
+          </div>
+
+          <div class="chart-grid" style="margin-top:16px;">
+            <div class="card">
+              <h3 class="card-title">📈 Perkembangan Stok Bulanan</h3>
+              <canvas id="ovChartTrend" style="width:100%;height:220px;"></canvas>
+            </div>
+            <div class="card">
+              <h3 class="card-title">📍 Perbandingan Stok Antarpersemaian</h3>
+              <canvas id="ovChartNursery" style="width:100%;height:220px;"></canvas>
+            </div>
+          </div>
+
+          <div class="ov-bottom-grid">
+            <div class="card">
+              <h3 class="card-title">
+                <span>🌱 Rekap Stok per Jenis Tanaman</span>
+                <button type="button" class="btn btn-secondary" id="btnOvSeeSpecies" style="padding:5px 10px;font-size:0.78rem;">Lihat Detail →</button>
+              </h3>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>No</th><th>Jenis Tanaman</th><th>Stok Hidup</th><th>Siap Tanam</th></tr></thead>
+                  <tbody id="ovSpeciesBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <h3 class="card-title">
+                <span>🕒 Aktivitas Transaksi Terbaru</span>
+                <button type="button" class="btn btn-secondary" id="btnOvSeeHistory" style="padding:5px 10px;font-size:0.78rem;">Lihat Semua →</button>
+              </h3>
+              <div id="ovRecentTxList" class="ov-activity-list"></div>
+            </div>
+          </div>
+
+          <div class="ov-bottom-grid" style="margin-top:16px;">
+            <div class="card">
+              <h3 class="card-title">
+                <span>🛠️ Kegiatan Pemeliharaan Terbaru</span>
+                <button type="button" class="btn btn-secondary" id="btnOvAddMaint" style="padding:5px 10px;font-size:0.78rem;">+ Catat</button>
+              </h3>
+              <div id="ovRecentMaintList" class="ov-activity-list"></div>
+            </div>
+
+            <div class="card">
+              <h3 class="card-title"><span>🔄 Status Sinkronisasi Data</span></h3>
+              <div id="ovSyncCardBody" class="ov-sync-card">
+                <div class="ov-sync-badge" id="ovSyncBadge">✅ Data Aman</div>
+                <div id="ovSyncMeta" style="font-size:0.84rem;color:var(--slate-600);margin:8px 0 12px;">Memeriksa status sinkronisasi...</div>
+                <button type="button" id="btnOvSyncNow" class="btn btn-primary btn-block">🔄 Sinkronkan Sekarang</button>
+              </div>
+            </div>
+          </div>
+        </section>
 
     <!-- VIEW 1: INPUT STAF -->
     <section id="view-input" class="view">
@@ -646,26 +788,27 @@
         </div>
       </div>
     </section>
-  </main>
+      </main>
+    </div>
 
-  <nav class="bottom-nav" aria-label="Navigasi Android">
-    <button type="button" class="bottom-nav-item active" data-view="input">
-      <span class="bn-icon">📝</span>
-      <span>Input</span>
-    </button>
-    <button type="button" class="bottom-nav-item" data-view="dashboard">
-      <span class="bn-icon">📊</span>
-      <span>Rekap</span>
-    </button>
-    <button type="button" class="bottom-nav-item" data-view="history">
-      <span class="bn-icon">🕒</span>
-      <span>Riwayat</span>
-    </button>
-    <button type="button" class="bottom-nav-item" data-view="settings">
-      <span class="bn-icon">⚙️</span>
-      <span>Master</span>
-    </button>
-  </nav>
+    <nav class="bottom-nav" aria-label="Navigasi Android">
+      <button type="button" class="bottom-nav-item active" data-view="overview">
+        <span class="bn-icon">🏠</span>
+        <span>Dashboard</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-view="input">
+        <span class="bn-icon">📝</span>
+        <span>Input</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-view="dashboard">
+        <span class="bn-icon">📊</span>
+        <span>Rekap</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-view="history">
+        <span class="bn-icon">🕒</span>
+        <span>Riwayat</span>
+      </button>
+    </nav>
   </div>
 
   <div id="detailModal" class="modal hidden">
