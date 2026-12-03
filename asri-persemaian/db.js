@@ -461,11 +461,15 @@
       const localMap = new Map(localTs.map((t) => [t.id, t]));
       const toPut = data.timesheets.filter((t) => {
         const loc = localMap.get(t.id);
-        return !loc || (loc.syncStatus === 'synced' && (t.updatedAt || '') > (loc.updatedAt || ''));
+        const normMonth = t.date ? String(t.date).slice(0, 7) : String(t.monthKey || '').slice(0, 7);
+        return !loc || (loc.syncStatus === 'synced' && ((t.updatedAt || '') > (loc.updatedAt || '') || loc.monthKey !== normMonth));
       });
       if (toPut.length) {
         await withStore('timesheets', 'readwrite', (store) => {
-          toPut.forEach((t) => store.put({ ...t, syncStatus: 'synced' }));
+          toPut.forEach((t) => {
+            const normMonth = t.date ? String(t.date).slice(0, 7) : String(t.monthKey || '').slice(0, 7);
+            store.put({ ...t, monthKey: normMonth, syncStatus: 'synced' });
+          });
         });
         pulledTs = toPut.length;
       }
@@ -1000,12 +1004,14 @@
   async function listTimesheets(monthKey, userIdFilter = 'all', nurseryFilter = 'all') {
     const rows = await getAll('timesheets');
     return rows
-      .filter(
-        (r) =>
-          (!monthKey || r.monthKey === monthKey) &&
+      .filter((r) => {
+        const rowMonth = r.date ? String(r.date).slice(0, 7) : r.monthKey;
+        return (
+          (!monthKey || rowMonth === monthKey || r.monthKey === monthKey) &&
           (userIdFilter === 'all' || r.userId === userIdFilter) &&
           (nurseryFilter === 'all' || r.nurseryId === nurseryFilter)
-      )
+        );
+      })
       .sort((a, b) => a.date.localeCompare(b.date));
   }
 
