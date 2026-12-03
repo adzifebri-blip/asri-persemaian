@@ -283,8 +283,8 @@
               <input type="date" id="tsDate" required />
             </div>
             <div class="field">
-              <label for="tsStaffName">Nama Staf (Otomatis)</label>
-              <input type="text" id="tsStaffName" readonly required />
+              <label for="tsStaffName">Nama Lengkap Staf</label>
+              <input type="text" id="tsStaffName" placeholder="Ketik nama lengkap Anda (mis. Joniardi)" required />
             </div>
             <div class="field">
               <label for="tsPosition">Jabatan</label>
@@ -294,6 +294,13 @@
           <div class="field" style="margin-top: 12px;">
             <label for="tsDescription">Deskripsi Kegiatan Harian</label>
             <textarea id="tsDescription" rows="3" placeholder="Contoh: Menyiram bibit bedeng A-C, menyortir bibit mati, dan mengisi polybag" required></textarea>
+          </div>
+          <div class="field" style="margin-top: 12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <label style="margin:0;">Paraf Staf (Opsional — jika kosong otomatis QR "Signed by Nama")</label>
+              <button type="button" id="btnClearTsSign" class="btn btn-secondary" style="padding:4px 10px;font-size:0.78rem;">🧹 Hapus Paraf</button>
+            </div>
+            <canvas id="tsSignCanvas" width="320" height="96" style="width:100%;max-width:360px;height:96px;border:1.5px dashed #94a3b8;border-radius:8px;background:#fff;touch-action:none;cursor:crosshair;display:block;"></canvas>
           </div>
           <div style="margin-top: 14px;">
             <button type="submit" id="btnSubmitTs" class="btn btn-primary btn-block">📅 Simpan Timesheet Hari Ini</button>

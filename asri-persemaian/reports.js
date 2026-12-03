@@ -218,6 +218,12 @@
     win.document.close();
   }
 
+  function getQrDataUrl(payloadObj) {
+    const c = document.createElement('canvas');
+    renderBatchQR(c, payloadObj);
+    return c.toDataURL('image/png');
+  }
+
   function printStaffTimesheetPDF({ staffName, position, monthKey, entries }) {
     const [y, m] = (monthKey || '2026-12').split('-').map(Number);
     const months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
@@ -232,17 +238,28 @@
         const dt = new Date(y, m - 1, d);
         const dayName = daysId[dt.getDay()];
         const rec = entryMap.get(dateStr);
+        let parafHtml = '';
+        if (rec) {
+          const signer = rec.staffName || staffName;
+          const qrUrl = getQrDataUrl({ signedBy: signer, date: rec.date, nursery: rec.nurseryId || '', app: 'ASRI Persemaian' });
+          if (rec.signatureData) {
+            parafHtml = `<img src="${rec.signatureData}" style="height:22px;max-width:64px;object-fit:contain;display:block;margin:0 auto;" /><div style="font-size:7px;color:#15803d;line-height:1.1;">Signed by ${escHtml(signer)}</div>`;
+          } else {
+            parafHtml = `<img src="${qrUrl}" style="width:24px;height:24px;display:block;margin:0 auto;" /><div style="font-size:7px;color:#15803d;line-height:1.1;">Signed by ${escHtml(signer)}</div>`;
+          }
+        }
         rowsHtml += `<tr>
           <td style="text-align:center;">${d}</td>
           <td style="text-align:center;white-space:nowrap;">${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}</td>
           <td>${dayName}</td>
           <td>${escHtml(rec ? rec.description : '')}</td>
-          <td style="text-align:center;">${rec ? '✓' : ''}</td>
+          <td style="text-align:center;padding:2px 4px;">${parafHtml}</td>
         </tr>`;
       } else {
         rowsHtml += `<tr><td style="text-align:center;">${d}</td><td></td><td></td><td></td><td></td></tr>`;
       }
     }
+    const footerQrUrl = getQrDataUrl({ signedBy: staffName, position: position || 'Staf Harian Persemaian', month: monthKey, verified: 'Yayasan ASRI' });
 
     const win = window.open('', '_blank', 'width=900,height=750');
     if (!win) return;
@@ -275,7 +292,10 @@
       </table>
       <table class="sig">
         <tr><td colspan="2" style="padding-bottom:6px;">Mengetahui,</td></tr>
-        <tr><td>Staf Harian<div class="sig-space"></div>( ${escHtml(staffName)} )</td><td>Koordinator<div class="sig-space"></div>( Koordinator Persemaian )</td></tr>
+        <tr>
+          <td>Staf Harian<div style="margin:6px auto;"><img src="${footerQrUrl}" style="width:58px;height:58px;display:block;margin:0 auto;" /><div style="font-size:8px;color:#15803d;font-weight:bold;margin-top:2px;">SIGNED BY: ${escHtml(staffName)}</div></div>( ${escHtml(staffName)} )</td>
+          <td>Koordinator<div class="sig-space"></div>( Koordinator Persemaian )</td>
+        </tr>
       </table>
       </body></html>`);
     win.document.close();
@@ -284,6 +304,7 @@
   window.ASRI_REPORTS = {
     drawBarChart,
     renderBatchQR,
+    getQrDataUrl,
     printStructuredReport,
     printStaffTimesheetPDF
   };

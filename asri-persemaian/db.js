@@ -993,6 +993,7 @@
       position: (entry.position || 'Staf Harian Persemaian').trim(),
       nurseryId: entry.nurseryId,
       description: (entry.description || '').trim(),
+      signatureData: entry.signatureData || '',
       syncStatus: isOnline ? 'synced' : 'pending',
       createdAt: entry.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString()
