@@ -378,7 +378,13 @@
   }
 
   function getSyncUrl() {
-    return (localStorage.getItem('asri_sync_url') || window.ASRI_DATA.DEFAULT_SYNC_URL || '').trim();
+    const oldDefault = 'https://script.google.com/macros/s/AKfycbzZguK8tFU04UFFv6nY6mN8T6kgsDsLJnfBRQz_eyOFuTndA6xojEzNZ7LLPOKIx9ep/exec';
+    const saved = (localStorage.getItem('asri_sync_url') || '').trim();
+    if (saved === oldDefault) {
+      localStorage.removeItem('asri_sync_url');
+      return (window.ASRI_DATA.DEFAULT_SYNC_URL || '').trim();
+    }
+    return (saved || window.ASRI_DATA.DEFAULT_SYNC_URL || '').trim();
   }
 
   function setSyncUrl(url) {

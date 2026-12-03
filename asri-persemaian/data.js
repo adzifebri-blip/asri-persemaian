@@ -3,12 +3,10 @@
 
 window.ASRI_DATA = {
   // Tempel URL Web App Google Apps Script di sini jika ingin langsung terhubung di semua HP
-  DEFAULT_SYNC_URL: 'https://script.google.com/macros/s/AKfycbzZguK8tFU04UFFv6nY6mN8T6kgsDsLJnfBRQz_eyOFuTndA6xojEzNZ7LLPOKIx9ep/exec',
+  DEFAULT_SYNC_URL: 'https://script.google.com/macros/s/AKfycbzwdnMVbV1CJKCh8lYsrA3ISNsB3Sz4CctgqEUkW9cuxgsIsdij12dfF8dd7j-JhSN6/exec',
 
   USERS: [
-    { username: 'superadmin', password: 'asriadmin2026', name: 'Super Admin ASRI', role: 'super_admin', nurseryId: 'all' },
     { username: 'koordinator', password: 'asri2026', name: 'Koordinator Persemaian', role: 'coordinator', nurseryId: 'all' },
-    { username: 'kepala_satong', password: 'kepala123', name: 'Kepala Laman Satong', role: 'head', nurseryId: 'laman_satong' },
     { username: 'staf_satong', password: 'satong123', name: 'Staf Laman Satong', role: 'staff', nurseryId: 'laman_satong' },
     { username: 'staf_klinik', password: 'klinik123', name: 'Staf Belakang Klinik', role: 'staff', nurseryId: 'belakang_klinik' },
     { username: 'staf_sedahan', password: 'sedahan123', name: 'Staf Sedahan Jaya', role: 'staff', nurseryId: 'sedahan_jaya' }
