@@ -645,6 +645,7 @@
           <td>${dayName}</td>
           <td>${rec ? escapeHtml(rec.description) : '<span style="color:var(--slate-500)">-</span>'}</td>
           <td>${parafCell}</td>
+          ${isCoord ? `<td style="text-align:center;">${rec ? `<button type="button" class="btn btn-secondary" style="padding:4px 8px;font-size:0.74rem;color:#b91c1c;border-color:#fecaca;" data-coord-del-ts="${escapeHtml(rec.id)}" data-coord-del-date="${escapeHtml(rec.date)}">🗑️ Hapus</button>` : ''}</td>` : ''}
         </tr>`;
       }
 
@@ -669,9 +670,25 @@
           <button type="button" id="btnPrintTimesheetPdf" class="btn btn-primary" style="padding:8px 14px;font-size:0.84rem;">🖨️ Cetak / Simpan PDF Timesheet</button>
         </div>
         <table>
-          <thead><tr><th>No</th><th>Tanggal</th><th>Hari</th><th>Deskripsi Kegiatan</th><th>Paraf / QR</th></tr></thead>
+          <thead><tr><th>No</th><th>Tanggal</th><th>Hari</th><th>Deskripsi Kegiatan</th><th>Paraf / QR</th>${isCoord ? '<th>Aksi</th>' : ''}</tr></thead>
           <tbody>${rowsHtml}</tbody>
         </table>`;
+
+      wrap.querySelectorAll('[data-coord-del-ts]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const tsId = btn.dataset.coordDelTs;
+          const tsDate = btn.dataset.coordDelDate;
+          if (!confirm(`Hapus catatan timesheet ${displayStaffName} tanggal ${tsDate}?`)) return;
+          try {
+            await window.ASRI_DB.deleteTimesheetEntry(tsId, isOnline());
+            await renderDashboard();
+            showToast('🗑️ Catatan timesheet berhasil dihapus!');
+          } catch (err) {
+            await renderDashboard();
+            showToast('⚠️ Terhapus di laptop, tapi gagal hapus di server: ' + err.message);
+          }
+        });
+      });
 
       document.getElementById('tsReportStaffSelect').addEventListener('change', (e) => {
         state.tsFilterUserId = e.target.value;
