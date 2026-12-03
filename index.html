@@ -105,6 +105,7 @@
       <div class="subtabs input-mode-tabs" id="inputModeTabs">
         <button type="button" class="subtab active" data-input-mode="tx">🌱 Transaksi Bibit</button>
         <button type="button" class="subtab" data-input-mode="maint">🛠️ Kegiatan Pemeliharaan</button>
+        <button type="button" class="subtab" data-input-mode="timesheet">📅 Timesheet Harian</button>
       </div>
 
       <div class="card" id="txCard">
@@ -265,6 +266,56 @@
         </div>
       </div>
 
+      <!-- FORM TIMESHEET HARIAN STAF -->
+      <div class="card hidden" id="timesheetCard">
+        <h2 class="card-title">
+          <span>Timesheet / Aktivitas Harian Staf</span>
+          <small style="color: var(--slate-500); font-weight: 500;">Isi kegiatan harian untuk rekap PDF bulanan</small>
+        </h2>
+        <form id="timesheetForm">
+          <div class="form-grid">
+            <div class="field">
+              <label for="tsNursery">Lokasi Persemaian</label>
+              <select id="tsNursery" required></select>
+            </div>
+            <div class="field">
+              <label for="tsDate">Tanggal Aktivitas</label>
+              <input type="date" id="tsDate" required />
+            </div>
+            <div class="field">
+              <label for="tsStaffName">Nama Staf (Otomatis)</label>
+              <input type="text" id="tsStaffName" readonly required />
+            </div>
+            <div class="field">
+              <label for="tsPosition">Jabatan</label>
+              <input type="text" id="tsPosition" value="Staf Harian Persemaian" required />
+            </div>
+          </div>
+          <div class="field" style="margin-top: 12px;">
+            <label for="tsDescription">Deskripsi Kegiatan Harian</label>
+            <textarea id="tsDescription" rows="3" placeholder="Contoh: Menyiram bibit bedeng A-C, menyortir bibit mati, dan mengisi polybag" required></textarea>
+          </div>
+          <div style="margin-top: 14px;">
+            <button type="submit" id="btnSubmitTs" class="btn btn-primary btn-block">📅 Simpan Timesheet Hari Ini</button>
+          </div>
+        </form>
+
+        <h3 class="card-title" style="margin-top: 20px;">Catatan Timesheet Bulan Ini</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Tanggal</th>
+                <th>Deskripsi Kegiatan</th>
+                <th>Status</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="tsMyMonthBody"></tbody>
+          </table>
+        </div>
+      </div>
+
       <div class="card">
         <h3 class="card-title">
           <span>5 Input Terakhir</span>
@@ -361,6 +412,7 @@
           <button class="subtab" data-sheet="belakang_klinik">Belakang Klinik</button>
           <button class="subtab" data-sheet="sedahan_jaya">Sedahan Jaya</button>
           <button class="subtab" data-sheet="bedeng_batch">Bedeng &amp; Batch (QR)</button>
+          <button class="subtab" data-sheet="timesheet">📅 Timesheet Staf</button>
         </div>
         <div class="table-wrap" id="reportTableWrap"></div>
       </div>

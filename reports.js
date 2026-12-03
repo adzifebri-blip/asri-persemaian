@@ -218,9 +218,73 @@
     win.document.close();
   }
 
+  function printStaffTimesheetPDF({ staffName, position, monthKey, entries }) {
+    const [y, m] = (monthKey || '2026-12').split('-').map(Number);
+    const months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    const daysId = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+    const daysInMonth = new Date(y, m, 0).getDate();
+    const entryMap = new Map((entries || []).map((e) => [e.date, e]));
+
+    let rowsHtml = '';
+    for (let d = 1; d <= 31; d++) {
+      if (d <= daysInMonth) {
+        const dateStr = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const dt = new Date(y, m - 1, d);
+        const dayName = daysId[dt.getDay()];
+        const rec = entryMap.get(dateStr);
+        rowsHtml += `<tr>
+          <td style="text-align:center;">${d}</td>
+          <td style="text-align:center;white-space:nowrap;">${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}</td>
+          <td>${dayName}</td>
+          <td>${escHtml(rec ? rec.description : '')}</td>
+          <td style="text-align:center;">${rec ? '✓' : ''}</td>
+        </tr>`;
+      } else {
+        rowsHtml += `<tr><td style="text-align:center;">${d}</td><td></td><td></td><td></td><td></td></tr>`;
+      }
+    }
+
+    const win = window.open('', '_blank', 'width=900,height=750');
+    if (!win) return;
+    win.document.write(`<!DOCTYPE html><html><head><title>Timesheet ${escHtml(staffName)} - ${monthKey}</title>
+      <style>
+        @page { size: A4; margin: 12mm 14mm; }
+        body { font-family: Arial, sans-serif; color: #0f172a; font-size: 11px; margin: 0; padding: 16px; }
+        .meta { width: 100%; margin-bottom: 10px; border-collapse: collapse; }
+        .meta td { border: none; padding: 3px 6px; font-weight: bold; }
+        h2 { text-align: center; margin: 8px 0 10px; font-size: 14px; text-transform: uppercase; }
+        table.ts { width: 100%; border-collapse: collapse; }
+        table.ts th, table.ts td { border: 1px solid #334155; padding: 4px 6px; height: 19px; }
+        table.ts th { background: #e8f5e9; text-align: center; }
+        .sig { width: 100%; margin-top: 22px; border-collapse: collapse; }
+        .sig td { border: none; text-align: center; vertical-align: top; width: 50%; }
+        .sig-space { height: 55px; }
+        @media print { button { display: none; } body { padding: 0; } }
+      </style></head><body>
+      <button onclick="window.print()" style="padding:8px 14px;background:#1b5e20;color:#fff;border:none;border-radius:6px;cursor:pointer;margin-bottom:10px;">🖨️ Cetak / Simpan PDF</button>
+      <table class="meta">
+        <tr><td style="width:120px;">NAMA STAF</td><td>: ${escHtml(staffName)}</td><td style="width:80px;">BULAN</td><td>: ${months[(m || 1) - 1]} ${y}</td></tr>
+        <tr><td>JABATAN</td><td>: ${escHtml(position || 'Staf Harian Persemaian')}</td><td></td><td></td></tr>
+      </table>
+      <h2>Timesheet / Kalender Aktivitas Harian</h2>
+      <table class="ts">
+        <thead>
+          <tr><th style="width:32px;">No</th><th style="width:82px;">Tanggal</th><th style="width:65px;">Hari</th><th>Deskripsi Kegiatan</th><th style="width:55px;">Paraf</th></tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+      <table class="sig">
+        <tr><td colspan="2" style="padding-bottom:6px;">Mengetahui,</td></tr>
+        <tr><td>Staf Harian<div class="sig-space"></div>( ${escHtml(staffName)} )</td><td>Koordinator<div class="sig-space"></div>( Koordinator Persemaian )</td></tr>
+      </table>
+      </body></html>`);
+    win.document.close();
+  }
+
   window.ASRI_REPORTS = {
     drawBarChart,
     renderBatchQR,
-    printStructuredReport
+    printStructuredReport,
+    printStaffTimesheetPDF
   };
 })();

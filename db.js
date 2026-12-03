@@ -2,7 +2,7 @@
 
 (function () {
   const DB_NAME = 'asri_persemaian_db';
-  const DB_VERSION = 2;
+  const DB_VERSION = 3;
   let dbInstance = null;
 
   function openDB() {
@@ -56,6 +56,12 @@
         }
         if (!db.objectStoreNames.contains('sources')) {
           db.createObjectStore('sources', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('timesheets')) {
+          const tsStore = db.createObjectStore('timesheets', { keyPath: 'id' });
+          tsStore.createIndex('monthKey', 'monthKey', { unique: false });
+          tsStore.createIndex('userId', 'userId', { unique: false });
+          tsStore.createIndex('nurseryId', 'nurseryId', { unique: false });
         }
       };
       req.onsuccess = (e) => {
@@ -432,6 +438,27 @@
               store.put({ ...lt, deleted: true, voidReason: lt.voidReason || 'Dibatalkan di server' });
             }
           });
+        });
+      }
+    }
+    if (Array.isArray(data.beds)) {
+      const localBeds = await getAll('beds');
+      const bedIds = new Set(localBeds.map((b) => b.id));
+      const newBeds = data.beds.filter((b) => b.id && !bedIds.has(b.id));
+      if (newBeds.length) {
+        await withStore('beds', 'readwrite', (store) => newBeds.forEach((b) => store.put(b)));
+      }
+    }
+    if (Array.isArray(data.timesheets)) {
+      const localTs = await getAll('timesheets');
+      const localMap = new Map(localTs.map((t) => [t.id, t]));
+      const toPut = data.timesheets.filter((t) => {
+        const loc = localMap.get(t.id);
+        return !loc || (loc.syncStatus === 'synced' && (t.updatedAt || '') > (loc.updatedAt || ''));
+      });
+      if (toPut.length) {
+        await withStore('timesheets', 'readwrite', (store) => {
+          toPut.forEach((t) => store.put({ ...t, syncStatus: 'synced' }));
         });
       }
     }
@@ -943,6 +970,56 @@
     return tx;
   }
 
+  async function saveTimesheetEntry(entry, isOnline) {
+    const userId = entry.userId || 'staf';
+    const record = {
+      id: `${userId}__${entry.date}`,
+      date: entry.date,
+      monthKey: entry.date.slice(0, 7),
+      userId,
+      staffName: (entry.staffName || '').trim(),
+      position: (entry.position || 'Staf Harian Persemaian').trim(),
+      nurseryId: entry.nurseryId,
+      description: (entry.description || '').trim(),
+      syncStatus: isOnline ? 'synced' : 'pending',
+      createdAt: entry.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    await withStore('timesheets', 'readwrite', (s) => s.put(record));
+    return record;
+  }
+
+  async function listTimesheets(monthKey, userIdFilter = 'all', nurseryFilter = 'all') {
+    const rows = await getAll('timesheets');
+    return rows
+      .filter(
+        (r) =>
+          (!monthKey || r.monthKey === monthKey) &&
+          (userIdFilter === 'all' || r.userId === userIdFilter) &&
+          (nurseryFilter === 'all' || r.nurseryId === nurseryFilter)
+      )
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  async function syncTimesheetsPending() {
+    const all = await getAll('timesheets');
+    const pending = all.filter((t) => t.syncStatus === 'pending');
+    if (!pending.length) return 0;
+    const url = getSyncUrl();
+    if (url) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'syncTimesheets', timesheets: pending })
+      });
+      if (!res.ok) throw new Error('Gagal sinkronisasi timesheet');
+    }
+    await withStore('timesheets', 'readwrite', (store) => {
+      pending.forEach((t) => store.put({ ...t, syncStatus: 'synced' }));
+    });
+    return pending.length;
+  }
+
   async function syncMaintenancePending() {
     const all = await getAll('maintenance');
     const pending = all.filter((m) => m.syncStatus === 'pending');
@@ -981,6 +1058,9 @@
     listMaintenance,
     addMaintenance,
     syncMaintenancePending,
+    saveTimesheetEntry,
+    listTimesheets,
+    syncTimesheetsPending,
     listAuditLogs,
     addAuditLog,
     listSources,
