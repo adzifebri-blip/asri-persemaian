@@ -7,9 +7,11 @@ window.ASRI_DATA = {
 
   USERS: [
     { username: 'koordinator', password: 'asri2026', name: 'Koordinator Persemaian', role: 'coordinator', nurseryId: 'all' },
-    { username: 'staf_satong', password: 'satong123', name: 'Staf Laman Satong', role: 'staff', nurseryId: 'laman_satong' },
-    { username: 'staf_klinik', password: 'klinik123', name: 'Staf Belakang Klinik', role: 'staff', nurseryId: 'belakang_klinik' },
-    { username: 'staf_sedahan', password: 'sedahan123', name: 'Staf Sedahan Jaya', role: 'staff', nurseryId: 'sedahan_jaya' }
+    { username: 'sahril', password: 'sahril123', name: 'Sahril', role: 'staff', nurseryId: 'belakang_klinik' },
+    { username: 'alamsyah', password: 'alamsyah123', name: 'Alamsyah', role: 'staff', nurseryId: 'laman_satong' },
+    { username: 'novianti', password: 'novianti123', name: 'Novianti', role: 'staff', nurseryId: 'laman_satong' },
+    { username: 'apriyadi', password: 'apriyadi123', name: 'Apriyadi', role: 'staff', nurseryId: 'laman_satong' },
+    { username: 'joniardi', password: 'joniardi123', name: 'Joniardi', role: 'staff', nurseryId: 'sedahan_jaya' }
   ],
 
   NURSERIES: [
