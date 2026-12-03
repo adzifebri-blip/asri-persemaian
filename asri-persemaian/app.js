@@ -620,12 +620,14 @@
         const rec = entryMap.get(dateStr);
         let parafCell = '';
         if (rec) {
-          const signer = rec.staffName || selectedUser.name;
-          const qrUrl = window.ASRI_REPORTS?.getQrDataUrl({ signedBy: signer, date: rec.date, nursery: rec.nurseryId || '', app: 'ASRI Persemaian' });
+          const rawN = (rec.staffName || selectedUser.name || '').trim();
+          const rawP = (rec.position || '').trim();
+          const signer = /^staf\s+/i.test(rawN) && rawP && !/staf|koordinator|admin|kepala/i.test(rawP) ? rawP : rawN;
+          const qrUrl = window.ASRI_REPORTS?.getQrDataUrl(`SIGNED BY: ${signer}\nTanggal: ${rec.date}\nYayasan ASRI Persemaian`);
           if (rec.signatureData) {
             parafCell = `<div style="text-align:center;"><img src="${rec.signatureData}" style="height:26px;max-width:72px;object-fit:contain;display:block;margin:0 auto;" /><small style="font-size:0.68rem;color:#15803d;">Signed by ${escapeHtml(signer)}</small></div>`;
           } else if (qrUrl) {
-            parafCell = `<div style="text-align:center;"><img src="${qrUrl}" style="width:30px;height:30px;display:block;margin:0 auto;" /><small style="font-size:0.68rem;color:#15803d;">Signed by ${escapeHtml(signer)}</small></div>`;
+            parafCell = `<div style="text-align:center;"><img src="${qrUrl}" style="width:40px;height:40px;display:block;margin:0 auto;image-rendering:pixelated;" /><small style="font-size:0.68rem;color:#15803d;">Signed by ${escapeHtml(signer)}</small></div>`;
           } else {
             parafCell = `✓ ${escapeHtml(signer)}`;
           }
@@ -643,8 +645,12 @@
         .map((u) => `<option value="${escapeHtml(u.username)}" ${u.username === selectedUserId ? 'selected' : ''}>${escapeHtml(u.name)} (${escapeHtml(u.username)})</option>`)
         .join('');
       const latestEntry = entries[entries.length - 1];
-      const displayStaffName = latestEntry?.staffName || selectedUser.name;
-      const displayPosition = latestEntry?.position || 'Staf Harian Persemaian';
+      let displayStaffName = (latestEntry?.staffName || selectedUser.name || '').trim();
+      let displayPosition = (latestEntry?.position || 'Staf Harian Persemaian').trim();
+      if (/^staf\s+/i.test(displayStaffName) && displayPosition && !/staf|koordinator|admin|kepala/i.test(displayPosition)) {
+        displayStaffName = displayPosition;
+        displayPosition = 'Staf Harian Persemaian';
+      }
 
       wrap.innerHTML = `
         <div class="toolbar" style="padding:10px;justify-content:space-between;background:#f8fafc;border-bottom:1px solid var(--slate-200);">
@@ -1020,7 +1026,10 @@
         <td>${r.date}</td>
         <td>${escapeHtml(r.description)}</td>
         <td><span class="badge badge-${r.syncStatus}">${r.syncStatus === 'synced' ? 'Tersinkron' : 'Menunggu'}</span></td>
-        <td><button type="button" class="btn btn-secondary" style="padding:4px 8px;font-size:0.75rem;" data-edit-ts="${escapeHtml(r.id)}">Edit</button></td>
+        <td style="white-space:nowrap;">
+          <button type="button" class="btn btn-secondary" style="padding:4px 8px;font-size:0.75rem;" data-edit-ts="${escapeHtml(r.id)}">Edit</button>
+          <button type="button" class="btn btn-secondary" style="padding:4px 8px;font-size:0.75rem;color:#b91c1c;border-color:#fecaca;" data-del-ts="${escapeHtml(r.id)}">🗑️ Hapus</button>
+        </td>
       </tr>`
       )
       .join('');
@@ -1033,6 +1042,21 @@
         document.getElementById('tsPosition').value = r.position || 'Staf Harian Persemaian';
         document.getElementById('tsDescription').value = r.description;
         showToast('Silakan ubah deskripsi lalu simpan.');
+      });
+    });
+    tbody.querySelectorAll('[data-del-ts]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const r = rowMap.get(btn.dataset.delTs);
+        if (!r) return;
+        if (!confirm(`Hapus catatan timesheet tanggal ${r.date}?`)) return;
+        try {
+          await window.ASRI_DB.deleteTimesheetEntry(r.id, isOnline());
+          await renderMyTimesheetMonth();
+          showToast('🗑️ Catatan timesheet berhasil dihapus!');
+        } catch (err) {
+          await renderMyTimesheetMonth();
+          showToast('⚠️ Terhapus di HP, tapi gagal hapus di server: ' + err.message);
+        }
       });
     });
   }

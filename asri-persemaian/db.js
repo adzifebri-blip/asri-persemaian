@@ -473,6 +473,14 @@
         });
         pulledTs = toPut.length;
       }
+      const remoteTsIds = new Set(data.timesheets.map((t) => t.id));
+      const toRemove = localTs.filter((loc) => loc.syncStatus === 'synced' && !remoteTsIds.has(loc.id));
+      if (toRemove.length) {
+        await withStore('timesheets', 'readwrite', (store) => {
+          toRemove.forEach((loc) => store.delete(loc.id));
+        });
+        pulledTs += toRemove.length;
+      }
     }
     if (conflicts > 0) {
       localStorage.setItem('asri_sync_conflicts', String(conflicts));
@@ -1016,6 +1024,21 @@
       .sort((a, b) => a.date.localeCompare(b.date));
   }
 
+  async function deleteTimesheetEntry(id, isOnlineNow) {
+    await withStore('timesheets', 'readwrite', (store) => store.delete(id));
+    const url = getSyncUrl();
+    if (isOnlineNow && url) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'deleteTimesheet', id })
+      });
+      if (!res.ok) throw new Error('Gagal menghapus timesheet di server');
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || 'Hapus ditolak oleh Google Sheets');
+    }
+  }
+
   async function syncTimesheetsPending() {
     const all = await getAll('timesheets');
     const pending = all.filter((t) => t.syncStatus === 'pending');
@@ -1078,6 +1101,7 @@
     addMaintenance,
     syncMaintenancePending,
     saveTimesheetEntry,
+    deleteTimesheetEntry,
     listTimesheets,
     syncTimesheetsPending,
     listAuditLogs,
