@@ -1426,10 +1426,19 @@
     const rowsHtml = rows
       .map(
         (r, i) => `
-      <tr>
+      <tr data-nursery-row="${escapeHtml(r.species)}">
         <td>${i + 1}</td>
-        <td><strong>${escapeHtml(r.species)}</strong></td>
-        <td class="num">${fmtNum(r.stokAwal)}</td>
+        <td data-cell-name>
+          ${isCoord
+            ? `<span class="inline-editable" data-inline-edit="${escapeHtml(r.species)}" title="Klik untuk edit nama jenis bibit"><strong>${escapeHtml(r.species)}</strong></span>`
+            : `<strong>${escapeHtml(r.species)}</strong>`}
+          ${!r.isActive ? '<span class="badge badge-warn" style="margin-left:4px;font-size:0.65rem;">Nonaktif</span>' : ''}
+        </td>
+        <td class="num" data-cell-base>
+          ${isCoord
+            ? `<span class="inline-editable" data-inline-edit="${escapeHtml(r.species)}" data-focus="base" title="Klik untuk ubah stok awal periode">${fmtNum(r.stokAwal)}</span>`
+            : fmtNum(r.stokAwal)}
+        </td>
         <td class="num">${r.inCats.disemai_cabutan ? fmtNum(r.inCats.disemai_cabutan) : ''}</td>
         <td class="num">${r.inCats.bibit_pasien ? fmtNum(r.inCats.bibit_pasien) : ''}</td>
         <td class="num">${r.inCats.bibit_sahut ? fmtNum(r.inCats.bibit_sahut) : ''}</td>
@@ -1443,12 +1452,37 @@
         <td class="num"><strong>${fmtNum(r.stokAkhir)}</strong></td>
         <td class="num">${r.siapTanam ? fmtNum(r.siapTanam) : '0'}</td>
         <td class="num">${fmtNum(r.belumSiapTanam)}</td>
-        <td>${escapeHtml(r.notes)}</td>
+        ${isCoord ? `<td class="inline-actions-cell" data-cell-actions>
+          <button type="button" class="btn btn-secondary btn-xs" data-inline-edit="${escapeHtml(r.species)}" title="Edit Nama & Stok Awal">✏️</button>
+          <button type="button" class="btn btn-secondary btn-xs" data-inline-opname="${escapeHtml(r.species)}" data-akhir="${r.stokAkhir}" title="Stock Opname">⚖️</button>
+          <button type="button" class="btn btn-secondary btn-xs" data-inline-toggle="${escapeHtml(r.species)}" data-active="${r.isActive ? '1' : '0'}" title="${r.isActive ? 'Nonaktifkan / Hapus' : 'Aktifkan Kembali'}">${r.isActive ? '🚫' : '♻️'}</button>
+        </td>` : ''}
       </tr>`
       )
       .join('');
 
+    const groupOpts = (window.ASRI_DATA.SPECIES_GROUPS || ['Kayu', 'Buah / MPTS', 'Endemik', 'Lainnya'])
+      .map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`)
+      .join('');
+
+    const toolbarHtml = isCoord
+      ? `<div class="inline-toolbar">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-xs" id="btnInlineAddSpecies">➕ Tambah Jenis Bibit</button>
+            <span class="inline-hint">💡 Klik nama jenis bibit atau angka Stok Awal untuk mengedit langsung.</span>
+          </div>
+        </div>
+        <div class="inline-add-bar hidden" id="inlineAddSpeciesBar">
+          <input type="text" id="inlineNewSpName" placeholder="Nama jenis bibit baru..." style="min-width:170px;" />
+          <input type="number" id="inlineNewSpQty" min="0" value="0" placeholder="Stok Awal" style="width:95px;" />
+          <select id="inlineNewSpCat">${groupOpts}</select>
+          <button type="button" class="btn btn-primary btn-xs" id="btnSaveInlineNewSp">Simpan</button>
+          <button type="button" class="btn btn-secondary btn-xs" id="btnCancelInlineNewSp">Batal</button>
+        </div>`
+      : '';
+
     wrap.innerHTML = `
+      ${toolbarHtml}
       <table>
         <thead>
           <tr>
@@ -1468,11 +1502,11 @@
             <th class="num">Stok Akhir</th>
             <th class="num">Siap Tanam</th>
             <th class="num">Belum Siap</th>
-            <th>Keterangan</th>
+            ${isCoord ? '<th>Aksi</th>' : ''}
           </tr>
         </thead>
         <tbody>
-          ${rowsHtml}
+          ${rowsHtml || `<tr><td colspan="${isCoord ? 17 : 16}" style="text-align:center;color:var(--slate-500);padding:16px;">Belum ada data bibit di persemaian ini untuk periode ${targetMonth}.</td></tr>`}
           <tr class="total-row">
             <td></td>
             <td>TOTAL</td>
@@ -1490,10 +1524,160 @@
             <td class="num">${fmtNum(totals.stokAkhir)}</td>
             <td class="num">${fmtNum(totals.siapTanam)}</td>
             <td class="num">${fmtNum(totals.belumSiapTanam)}</td>
-            <td></td>
+            ${isCoord ? '<td></td>' : ''}
           </tr>
         </tbody>
       </table>`;
+
+    if (isCoord) {
+      const addBar = document.getElementById('inlineAddSpeciesBar');
+      document.getElementById('btnInlineAddSpecies')?.addEventListener('click', () => {
+        addBar?.classList.toggle('hidden');
+        if (addBar && !addBar.classList.contains('hidden')) {
+          document.getElementById('inlineNewSpName')?.focus();
+        }
+      });
+      document.getElementById('btnCancelInlineNewSp')?.addEventListener('click', () => {
+        addBar?.classList.add('hidden');
+      });
+      document.getElementById('btnSaveInlineNewSp')?.addEventListener('click', async () => {
+        const spName = document.getElementById('inlineNewSpName')?.value.trim();
+        const spQty = Number(document.getElementById('inlineNewSpQty')?.value || 0);
+        const spCat = document.getElementById('inlineNewSpCat')?.value || 'Lainnya';
+        if (!spName) {
+          showToast('⚠️ Nama jenis bibit wajib diisi.');
+          return;
+        }
+        try {
+          await window.ASRI_DB.addNurserySpeciesWithInitialStock({
+            nurseryId: sheet,
+            speciesName: spName,
+            initialQty: spQty,
+            monthKey: targetMonth,
+            category: spCat,
+            nurseryScope: [sheet],
+            user: state.currentUser
+          });
+          await refreshSpeciesList();
+          await renderDashboard();
+          await renderOverviewDashboard();
+          showToast(`✅ Jenis bibit "${spName}" ditambahkan dengan stok awal ${fmtNum(spQty)}.`);
+        } catch (err) {
+          showToast('❌ ' + err.message);
+        }
+      });
+
+      const activateRowEdit = (speciesName, focusTarget) => {
+        const tr = wrap.querySelector(`tr[data-nursery-row="${CSS.escape(speciesName)}"]`);
+        if (!tr) return;
+        const rowData = rows.find((x) => x.species === speciesName);
+        if (!rowData) return;
+
+        const nameTd = tr.querySelector('[data-cell-name]');
+        const baseTd = tr.querySelector('[data-cell-base]');
+        const actTd = tr.querySelector('[data-cell-actions]');
+        if (!nameTd || !baseTd || !actTd) return;
+
+        nameTd.innerHTML = `<input type="text" class="inline-input" id="inlEditName" value="${escapeHtml(rowData.species)}" style="min-width:130px;" />`;
+        baseTd.innerHTML = `<input type="number" min="0" class="inline-input num" id="inlEditBase" value="${rowData.stokAwal}" style="width:85px;" />`;
+        actTd.innerHTML = `
+          <button type="button" class="btn btn-primary btn-xs" id="inlSaveBtn">Simpan</button>
+          <button type="button" class="btn btn-secondary btn-xs" id="inlCancelBtn">Batal</button>`;
+
+        const nameInp = document.getElementById('inlEditName');
+        const baseInp = document.getElementById('inlEditBase');
+        if (focusTarget === 'base') baseInp?.focus();
+        else nameInp?.focus();
+
+        const saveEdit = async () => {
+          const nextName = (nameInp?.value || '').trim();
+          const nextBase = Math.max(0, Number(baseInp?.value || 0));
+          if (!nextName) {
+            showToast('⚠️ Nama jenis bibit tidak boleh kosong.');
+            return;
+          }
+          try {
+            let finalName = rowData.species;
+            if (nextName !== rowData.species) {
+              await window.ASRI_DB.renameSpecies(rowData.species, nextName, state.currentUser);
+              finalName = nextName;
+            }
+            if (nextBase !== rowData.stokAwal) {
+              await window.ASRI_DB.setPeriodBaseStock({
+                nurseryId: sheet,
+                species: finalName,
+                monthKey: targetMonth,
+                qty: nextBase,
+                auditUser: state.currentUser
+              });
+            }
+            await refreshSpeciesList();
+            await renderDashboard();
+            await renderOverviewDashboard();
+            showToast('✅ Perubahan data bibit & stok awal disimpan.');
+          } catch (err) {
+            showToast('❌ ' + err.message);
+          }
+        };
+
+        document.getElementById('inlSaveBtn')?.addEventListener('click', saveEdit);
+        document.getElementById('inlCancelBtn')?.addEventListener('click', renderDashboard);
+        [nameInp, baseInp].forEach((inp) => {
+          inp?.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') { ev.preventDefault(); saveEdit(); }
+            if (ev.key === 'Escape') { ev.preventDefault(); renderDashboard(); }
+          });
+        });
+      };
+
+      wrap.querySelectorAll('[data-inline-edit]').forEach((el) => {
+        el.addEventListener('click', () => activateRowEdit(el.dataset.inlineEdit, el.dataset.focus || 'name'));
+      });
+
+      wrap.querySelectorAll('[data-inline-opname]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const sp = btn.dataset.inlineOpname;
+          const nSel = document.getElementById('baseNursery');
+          const mSel = document.getElementById('baseMonth');
+          const sInp = document.getElementById('baseSpecies');
+          const qInp = document.getElementById('baseQty');
+          if (nSel) nSel.value = sheet;
+          if (mSel) mSel.value = new Date().toISOString().slice(0, 10);
+          if (sInp) sInp.value = sp;
+          if (qInp) qInp.value = btn.dataset.akhir || '0';
+          refreshStockAdjustmentHint();
+          navigateByNavKey('master_data');
+          document.getElementById('stockAdjustmentCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      });
+
+      wrap.querySelectorAll('[data-inline-toggle]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const sp = btn.dataset.inlineToggle;
+          const currentlyActive = btn.dataset.active === '1';
+          try {
+            const hasHist = await window.ASRI_DB.hasSpeciesHistory(sp);
+            if (currentlyActive && !hasHist) {
+              if (confirm(`Jenis bibit "${sp}" belum memiliki riwayat transaksi. Hapus permanen dari Master Data? (Klik Cancel untuk menonaktifkan saja)`)) {
+                await window.ASRI_DB.deleteSpeciesIfUnused(sp, state.currentUser);
+                showToast(`🗑️ "${sp}" dihapus dari Master Data.`);
+              } else {
+                await window.ASRI_DB.toggleSpeciesActive(sp, false, 'Dinonaktifkan dari Data Persemaian', state.currentUser);
+                showToast(`🚫 "${sp}" dinonaktifkan.`);
+              }
+            } else {
+              await window.ASRI_DB.toggleSpeciesActive(sp, !currentlyActive, 'Ubah status dari Data Persemaian', state.currentUser);
+              showToast(!currentlyActive ? `♻️ "${sp}" diaktifkan kembali.` : `🚫 "${sp}" diarsipkan/dinonaktifkan (riwayat tetap aman).`);
+            }
+            await refreshSpeciesList();
+            await renderDashboard();
+            await renderOverviewDashboard();
+          } catch (err) {
+            showToast('❌ ' + err.message);
+          }
+        });
+      });
+    }
   }
 
   async function renderRecentMaintenance() {
@@ -2256,8 +2440,8 @@
       e.preventDefault();
       const actualRaw = document.getElementById('baseQty').value;
       const reason = document.getElementById('baseReason').value.trim();
-      if (actualRaw === '' || Number(actualRaw) < 0 || !reason) {
-        showToast('⚠️ Isi jumlah stok aktual lapangan (>= 0) dan alasan penyesuaian.');
+      if (actualRaw === '' || Number(actualRaw) < 0) {
+        showToast('⚠️ Isi jumlah stok aktual lapangan (>= 0).');
         return;
       }
       try {

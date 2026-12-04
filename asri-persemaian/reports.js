@@ -359,6 +359,10 @@
     }
   }
 
+  function fmtIdNum(val) {
+    return (Number(val) || 0).toLocaleString('id-ID');
+  }
+
   async function printStructuredReport(reportType, monthKey, nurseryFilter) {
     const summary = await window.ASRI_DB.getCombinedSummary(monthKey);
     const allTx = await window.ASRI_DB.listTransactions(false);
@@ -375,28 +379,126 @@
 
     if (reportType === 'stok' || reportType === 'seleksi') {
       const filtered = summary.reports.filter((r) => nurseryFilter === 'all' || r.nursery.id === nurseryFilter);
+      const grandTotals = {
+        stokAwal: 0,
+        totalMasuk: 0,
+        totalKeluar: 0,
+        mati: 0,
+        stokAkhir: 0,
+        siapTanam: 0,
+        belumSiapTanam: 0
+      };
+      const nurserySubtotals = [];
+
       bodyHtml = filtered
         .map(({ nursery, report }) => {
-          const rows = report.rows
+          const nTotal = (report.rows || []).reduce(
+            (acc, r) => {
+              acc.stokAwal += Number(r.stokAwal) || 0;
+              acc.totalMasuk += Number(r.totalMasuk) || 0;
+              acc.totalKeluar += Number(r.totalKeluar) || 0;
+              acc.mati += Number(r.mati) || 0;
+              acc.stokAkhir += Number(r.stokAkhir) || 0;
+              acc.siapTanam += Number(r.siapTanam) || 0;
+              acc.belumSiapTanam += Number(r.belumSiapTanam) || 0;
+              return acc;
+            },
+            { stokAwal: 0, totalMasuk: 0, totalKeluar: 0, mati: 0, stokAkhir: 0, siapTanam: 0, belumSiapTanam: 0 }
+          );
+
+          grandTotals.stokAwal += nTotal.stokAwal;
+          grandTotals.totalMasuk += nTotal.totalMasuk;
+          grandTotals.totalKeluar += nTotal.totalKeluar;
+          grandTotals.mati += nTotal.mati;
+          grandTotals.stokAkhir += nTotal.stokAkhir;
+          grandTotals.siapTanam += nTotal.siapTanam;
+          grandTotals.belumSiapTanam += nTotal.belumSiapTanam;
+          nurserySubtotals.push({ name: nursery.name, ...nTotal });
+
+          const rows = (report.rows || [])
             .map(
               (r, i) => `
             <tr>
               <td>${i + 1}</td>
               <td>${escHtml(r.species)}</td>
-              <td class="num">${r.stokAwal}</td>
-              <td class="num">${r.totalMasuk}</td>
-              <td class="num">${r.totalKeluar}</td>
-              <td class="num">${r.mati}</td>
-              <td class="num"><strong>${r.stokAkhir}</strong></td>
-              <td class="num">${r.siapTanam}</td>
-              <td class="num">${r.belumSiapTanam}</td>
+              <td class="num">${fmtIdNum(r.stokAwal)}</td>
+              <td class="num">${fmtIdNum(r.totalMasuk)}</td>
+              <td class="num">${fmtIdNum(r.totalKeluar)}</td>
+              <td class="num">${fmtIdNum(r.mati)}</td>
+              <td class="num"><strong>${fmtIdNum(r.stokAkhir)}</strong></td>
+              <td class="num">${fmtIdNum(r.siapTanam)}</td>
+              <td class="num">${fmtIdNum(r.belumSiapTanam)}</td>
             </tr>`
             )
             .join('');
+
+          const totalRow = `
+            <tr class="total-row">
+              <td></td>
+              <td>TOTAL</td>
+              <td class="num">${fmtIdNum(nTotal.stokAwal)}</td>
+              <td class="num">${fmtIdNum(nTotal.totalMasuk)}</td>
+              <td class="num">${fmtIdNum(nTotal.totalKeluar)}</td>
+              <td class="num">${fmtIdNum(nTotal.mati)}</td>
+              <td class="num">${fmtIdNum(nTotal.stokAkhir)}</td>
+              <td class="num">${fmtIdNum(nTotal.siapTanam)}</td>
+              <td class="num">${fmtIdNum(nTotal.belumSiapTanam)}</td>
+            </tr>`;
+
           return `<h3>${escHtml(nursery.name)}</h3>
-            <table><thead><tr><th>No</th><th>Jenis</th><th>Awal</th><th>Masuk</th><th>Keluar</th><th>Mati</th><th>Akhir</th><th>Siap Tanam</th><th>Belum Siap</th></tr></thead><tbody>${rows}</tbody></table>`;
+            <table>
+              <thead>
+                <tr><th>No</th><th>Jenis</th><th class="num">Awal</th><th class="num">Masuk</th><th class="num">Keluar</th><th class="num">Mati</th><th class="num">Akhir</th><th class="num">Siap Tanam</th><th class="num">Belum Siap</th></tr>
+              </thead>
+              <tbody>
+                ${rows || '<tr><td colspan="9" style="text-align:center;color:#64748b;">Belum ada data bibit pada periode ini</td></tr>'}
+                ${totalRow}
+              </tbody>
+            </table>`;
         })
         .join('');
+
+      if (filtered.length > 1) {
+        const subRows = nurserySubtotals
+          .map(
+            (s, idx) => `
+          <tr>
+            <td>${idx + 1}</td>
+            <td>${escHtml(s.name)}</td>
+            <td class="num">${fmtIdNum(s.stokAwal)}</td>
+            <td class="num">${fmtIdNum(s.totalMasuk)}</td>
+            <td class="num">${fmtIdNum(s.totalKeluar)}</td>
+            <td class="num">${fmtIdNum(s.mati)}</td>
+            <td class="num"><strong>${fmtIdNum(s.stokAkhir)}</strong></td>
+            <td class="num">${fmtIdNum(s.siapTanam)}</td>
+            <td class="num">${fmtIdNum(s.belumSiapTanam)}</td>
+          </tr>`
+          )
+          .join('');
+        bodyHtml += `
+          <div class="grand-total-section">
+            <h3>TOTAL KESELURUHAN (${filtered.length} Persemaian)</h3>
+            <table>
+              <thead>
+                <tr><th>No</th><th>Persemaian</th><th class="num">Awal</th><th class="num">Masuk</th><th class="num">Keluar</th><th class="num">Mati</th><th class="num">Akhir</th><th class="num">Siap Tanam</th><th class="num">Belum Siap</th></tr>
+              </thead>
+              <tbody>
+                ${subRows}
+                <tr class="total-row">
+                  <td></td>
+                  <td>TOTAL KESELURUHAN</td>
+                  <td class="num">${fmtIdNum(grandTotals.stokAwal)}</td>
+                  <td class="num">${fmtIdNum(grandTotals.totalMasuk)}</td>
+                  <td class="num">${fmtIdNum(grandTotals.totalKeluar)}</td>
+                  <td class="num">${fmtIdNum(grandTotals.mati)}</td>
+                  <td class="num">${fmtIdNum(grandTotals.stokAkhir)}</td>
+                  <td class="num">${fmtIdNum(grandTotals.siapTanam)}</td>
+                  <td class="num">${fmtIdNum(grandTotals.belumSiapTanam)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>`;
+      }
     } else if (reportType === 'pemeliharaan') {
       const rows = maint
         .filter((m) => m.monthKey === monthKey)
@@ -407,9 +509,9 @@
       const targetType = reportType === 'produksi' ? 'masuk' : 'keluar';
       const rows = allTx
         .filter((t) => t.monthKey === monthKey && t.type === targetType && (nurseryFilter === 'all' || t.nurseryId === nurseryFilter))
-        .map((t, i) => `<tr><td>${i + 1}</td><td>${escHtml(t.date)}</td><td>${escHtml(t.nurseryId)}</td><td>${escHtml(t.species)}</td><td>${escHtml(t.category)}</td><td>${escHtml(t.source || '-')}</td><td class="num">${t.qty}</td><td>${escHtml(t.recorder)}</td></tr>`)
+        .map((t, i) => `<tr><td>${i + 1}</td><td>${escHtml(t.date)}</td><td>${escHtml(t.nurseryId)}</td><td>${escHtml(t.species)}</td><td>${escHtml(t.category)}</td><td>${escHtml(t.source || '-')}</td><td class="num">${fmtIdNum(t.qty)}</td><td>${escHtml(t.recorder)}</td></tr>`)
         .join('');
-      bodyHtml = `<table><thead><tr><th>No</th><th>Tanggal</th><th>Lokasi</th><th>Jenis</th><th>Kategori</th><th>Sumber</th><th>Jumlah</th><th>Petugas</th></tr></thead><tbody>${rows || '<tr><td colspan="8">Belum ada data</td></tr>'}</tbody></table>`;
+      bodyHtml = `<table><thead><tr><th>No</th><th>Tanggal</th><th>Lokasi</th><th>Jenis</th><th>Kategori</th><th>Sumber</th><th class="num">Jumlah</th><th>Petugas</th></tr></thead><tbody>${rows || '<tr><td colspan="8">Belum ada data</td></tr>'}</tbody></table>`;
     }
 
     const win = window.open('', '_blank', 'width=900,height=700');
@@ -418,12 +520,23 @@
       <style>
         body { font-family: Arial, sans-serif; padding: 24px; color: #0f172a; }
         h1 { color: #1b5e20; margin-bottom: 4px; font-size: 18px; }
+        h3 { color: #14532d; margin: 18px 0 6px; font-size: 14px; }
         p { margin-top: 0; color: #475569; font-size: 13px; }
-        table { width: 100%; border-collapse: collapse; margin: 12px 0 22px; font-size: 12px; }
+        table { width: 100%; border-collapse: collapse; margin: 8px 0 20px; font-size: 12px; }
         th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
-        th { background: #e8f5e9; }
+        th { background: #e8f5e9; color: #14532d; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         .num { text-align: right; }
-        @media print { button { display: none; } }
+        tr.total-row td {
+          font-weight: 700;
+          background: #dcfce7 !important;
+          border-top: 2px solid #15803d;
+          border-bottom: 2px solid #15803d;
+          color: #14532d;
+          -webkit-print-color-adjust: exact;
+          print-color-adjust: exact;
+        }
+        .grand-total-section { margin-top: 24px; page-break-inside: avoid; }
+        @media print { button { display: none; } body { padding: 8px; } }
       </style></head><body>
       <button onclick="window.print()" style="padding:8px 14px;background:#1b5e20;color:#fff;border:none;border-radius:6px;cursor:pointer;margin-bottom:12px;">🖨️ Cetak / Simpan PDF</button>
       <h1>Yayasan ASRI — ${title}</h1>

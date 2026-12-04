@@ -1273,3 +1273,60 @@ tr.total-row td {
     display: none;
   }
 }
+
+/* Inline Editing Data Persemaian */
+.inline-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.inline-hint {
+  font-size: 0.78rem;
+  color: var(--slate-500);
+}
+.inline-add-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 10px;
+  margin-bottom: 10px;
+}
+.inline-add-bar input,
+.inline-add-bar select,
+.inline-input {
+  padding: 5px 8px;
+  border: 1px solid #16a34a;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  background: #fff;
+  color: var(--slate-800);
+}
+.inline-editable {
+  cursor: pointer;
+  border-bottom: 1px dashed #94a3b8;
+  padding: 2px 4px;
+  border-radius: 4px;
+  transition: background 0.15s;
+}
+.inline-editable:hover {
+  background: #dcfce7;
+  border-bottom-color: #15803d;
+}
+.btn-xs {
+  padding: 3px 7px !important;
+  font-size: 0.74rem !important;
+  border-radius: 6px !important;
+}
+.inline-actions-cell {
+  white-space: nowrap;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}

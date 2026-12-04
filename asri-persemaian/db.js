@@ -294,7 +294,8 @@
       await withStore('baseStocks', 'readwrite', (s) => {
         baseUpd.forEach((b) => {
           s.delete(b.key);
-          s.put({ ...b, key: `${b.nurseryId}__${newClean}`, species: newClean });
+          const nextKey = b.monthKey ? `${b.nurseryId}__${newClean}__${b.monthKey}` : `${b.nurseryId}__${newClean}`;
+          s.put({ ...b, key: nextKey, species: newClean });
         });
       });
     }
@@ -381,6 +382,99 @@
         qty: Number(qty) || 0
       });
     });
+  }
+
+  async function hasSpeciesHistory(name) {
+    const clean = (name || '').trim().toLowerCase();
+    if (!clean) return false;
+    const allTx = await getAll('transactions');
+    return allTx.some((t) => !t.deleted && (t.species || '').trim().toLowerCase() === clean);
+  }
+
+  async function setPeriodBaseStock({ nurseryId, species, monthKey, qty, auditUser, reason }) {
+    const cleanSpecies = (species || '').trim();
+    if (!cleanSpecies) throw new Error('Nama jenis bibit wajib diisi.');
+    if (!monthKey) throw new Error('Periode bulan wajib diisi.');
+    if (await isMonthLocked(monthKey, nurseryId)) {
+      throw new Error(`Laporan bulan ${monthKey} sudah disubmit/dikunci. Buka kembali laporan terlebih dahulu untuk mengubah stok awal.`);
+    }
+    const nextQty = Math.max(0, Number(qty) || 0);
+    const report = await getMonthlyNurseryReport(nurseryId, monthKey);
+    const existingRow = report.allRows.find((r) => r.species.toLowerCase() === cleanSpecies.toLowerCase());
+    const prevQty = existingRow ? existingRow.stokAwal : 0;
+
+    await addSpecies(cleanSpecies);
+    const key = `${nurseryId}__${cleanSpecies}__${monthKey}`;
+    await withStore('baseStocks', 'readwrite', (store) => {
+      store.put({
+        key,
+        nurseryId,
+        species: cleanSpecies,
+        monthKey,
+        baseMonth: monthKey,
+        qty: nextQty,
+        updatedAt: new Date().toISOString(),
+        updatedBy: auditUser?.name || 'Koordinator'
+      });
+    });
+
+    if (auditUser) {
+      await addAuditLog({
+        action: 'edit_stok_awal',
+        targetType: 'baseStock',
+        targetId: key,
+        dataLabel: `Stok Awal: ${cleanSpecies} (${getNurseryShort(nurseryId)} - ${monthKey})`,
+        beforeValue: prevQty,
+        afterValue: nextQty,
+        userId: auditUser.username || '',
+        userName: auditUser.name || 'Koordinator',
+        reason: (reason || '').trim() || 'Koreksi stok awal periode'
+      });
+    }
+    return { key, nurseryId, species: cleanSpecies, monthKey, qty: nextQty, prevQty };
+  }
+
+  async function addNurserySpeciesWithInitialStock({ nurseryId, speciesName, initialQty, monthKey, category, nurseryScope, user }) {
+    const clean = (speciesName || '').trim();
+    if (!clean) throw new Error('Nama jenis bibit wajib diisi.');
+    const existing = await listSpecies(true);
+    if (existing.some((s) => s.name.toLowerCase() === clean.toLowerCase())) {
+      throw new Error(`Jenis bibit "${clean}" sudah ada di Master Data.`);
+    }
+    await saveSpeciesMeta(
+      {
+        name: clean,
+        category: category || 'Lainnya',
+        nurseryScope: nurseryScope || [nurseryId],
+        active: true
+      },
+      null
+    );
+    const qty = Math.max(0, Number(initialQty) || 0);
+    if (nurseryId && monthKey) {
+      await setPeriodBaseStock({
+        nurseryId,
+        species: clean,
+        monthKey,
+        qty,
+        auditUser: null,
+        reason: 'Stok awal jenis bibit baru'
+      });
+    }
+    if (user) {
+      await addAuditLog({
+        action: 'species_add',
+        targetType: 'species',
+        targetId: clean,
+        dataLabel: `Tambah Jenis Bibit: ${clean} (${getNurseryShort(nurseryId)})`,
+        beforeValue: '-',
+        afterValue: `${clean} (Stok Awal: ${qty})`,
+        userId: user.username || '',
+        userName: user.name || 'Koordinator',
+        reason: 'Penambahan jenis bibit baru di Data Persemaian'
+      });
+    }
+    return { name: clean, initialQty: qty };
   }
 
   async function addTransaction(txInput, isOnline) {
@@ -674,33 +768,45 @@
       getAll('baseStocks')
     ]);
 
-    const baseMap = new Map();
+    const baseBySpecies = new Map();
     allBase
       .filter((b) => b.nurseryId === nurseryId)
-      .forEach((b) => baseMap.set(b.species, b));
+      .forEach((b) => {
+        if (!baseBySpecies.has(b.species)) baseBySpecies.set(b.species, []);
+        baseBySpecies.get(b.species).push(b);
+      });
 
     const nurseryTx = allTx.filter((t) => t.nurseryId === nurseryId && !t.deleted);
 
     const rows = speciesList.map((sp) => {
       const name = sp.name;
-      const base = baseMap.get(name);
-      let stokAwal = 0;
+      const baseRecords = baseBySpecies.get(name) || [];
+      const periodOverrides = baseRecords
+        .filter((b) => b.monthKey && b.monthKey <= targetMonth)
+        .sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+      const latestOverride = periodOverrides[0];
+      const legacyBase = baseRecords.find((b) => !b.monthKey && b.baseMonth <= targetMonth);
 
-      if (base) {
-        if (base.baseMonth <= targetMonth) {
-          stokAwal = base.qty;
-        }
+      let stokAwal = 0;
+      let rolloverStartMonth = null;
+      if (latestOverride) {
+        stokAwal = Number(latestOverride.qty) || 0;
+        rolloverStartMonth = latestOverride.monthKey;
+      } else if (legacyBase) {
+        stokAwal = Number(legacyBase.qty) || 0;
+        rolloverStartMonth = legacyBase.baseMonth;
       }
 
-      // Rollover otomatis: tambahkan semua transaksi sebelum targetMonth (dan >= baseMonth jika ada)
+      // Rollover otomatis: tambahkan semua transaksi sebelum targetMonth (dan >= rolloverStartMonth jika ada)
       nurseryTx.forEach((t) => {
         if (t.species !== name) return;
-        if (t.monthKey < targetMonth && (!base || t.monthKey >= base.baseMonth)) {
+        if (t.monthKey < targetMonth && (!rolloverStartMonth || t.monthKey >= rolloverStartMonth)) {
           if (t.type === 'masuk') stokAwal += t.qty;
           else if (t.type === 'keluar' || t.type === 'mati') stokAwal -= t.qty;
           else if (t.type === 'opname') stokAwal += t.qty;
         }
       });
+      stokAwal = Math.max(0, stokAwal);
 
       const inCats = {
         disemai_cabutan: 0,
@@ -750,8 +856,12 @@
       const siapTanam = Math.min(stokAkhir, Math.max(0, siapTanamDelta));
       const belumSiapTanam = Math.max(0, stokAkhir - siapTanam);
 
+      const hasCurrentOverride = periodOverrides.some((b) => b.monthKey === targetMonth);
       return {
         species: name,
+        isActive: sp.active !== false,
+        nurseryScope: sp.nurseryScope || 'all',
+        hasPeriodOverride: hasCurrentOverride,
         stokAwal,
         inCats,
         totalMasuk,
@@ -770,9 +880,9 @@
       };
     });
 
-    // Filter baris yang punya aktivitas atau stok > 0 agar tabel rapi, atau tampilkan semua jika diminta
+    // Filter baris yang punya aktivitas, stok > 0, atau baru ditambahkan dengan override periode ini
     const activeRows = rows.filter(
-      (r) => r.stokAwal > 0 || r.totalMasuk > 0 || r.totalKeluar > 0 || r.mati > 0 || r.stokAkhir > 0
+      (r) => r.stokAwal > 0 || r.totalMasuk > 0 || r.totalKeluar > 0 || r.mati > 0 || r.opnameAdj !== 0 || r.stokAkhir > 0 || r.hasPeriodOverride
     );
 
     const totals = activeRows.reduce(
@@ -794,6 +904,7 @@
         acc.keluarReguler += r.keluarReguler;
         acc.mutasiKeluar += r.mutasiKeluar;
         acc.mati += r.mati;
+        acc.opnameAdj += r.opnameAdj;
         acc.stokAkhir += r.stokAkhir;
         acc.siapTanam += r.siapTanam;
         acc.belumSiapTanam += r.belumSiapTanam;
@@ -817,6 +928,7 @@
         keluarReguler: 0,
         mutasiKeluar: 0,
         mati: 0,
+        opnameAdj: 0,
         stokAkhir: 0,
         siapTanam: 0,
         belumSiapTanam: 0
@@ -1280,6 +1392,7 @@
     const computedActual = actualQty !== undefined ? Number(actualQty) : systemQty + (Number(deltaQty) || 0);
     const computedDelta = deltaQty !== undefined && actualQty === undefined ? Number(deltaQty) : computedActual - systemQty;
 
+    const cleanReason = (reason || '').trim() || 'Penyesuaian stok (opname)';
     const tx = await addTransaction(
       {
         date,
@@ -1290,7 +1403,7 @@
         qty: computedDelta,
         recorder,
         userId,
-        notes: `Penyesuaian Stok (Opname): ${reason} [Sistem: ${systemQty} → Aktual: ${computedActual}, Selisih: ${computedDelta >= 0 ? '+' : ''}${computedDelta}]`
+        notes: `Penyesuaian Stok (Opname): ${cleanReason} [Sistem: ${systemQty} → Aktual: ${computedActual}, Selisih: ${computedDelta >= 0 ? '+' : ''}${computedDelta}]`
       },
       isOnline
     );
@@ -1303,7 +1416,7 @@
       afterValue: computedActual,
       userId,
       userName: recorder,
-      reason,
+      reason: cleanReason,
       detail: `${nurseryId} | ${species} | sistem: ${systemQty} | aktual: ${computedActual} | selisih: ${computedDelta}`
     });
     return tx;
@@ -1409,7 +1522,10 @@
     renameSpecies,
     toggleSpeciesActive,
     deleteSpeciesIfUnused,
+    hasSpeciesHistory,
     setBaseStock,
+    setPeriodBaseStock,
+    addNurserySpeciesWithInitialStock,
     addTransaction,
     updateTransaction,
     addTransfer,
