@@ -7,11 +7,19 @@ window.ASRI_DATA = {
 
   USERS: [
     { username: 'koordinator', password: 'asri2026', name: 'Koordinator Persemaian', role: 'coordinator', nurseryId: 'all' },
+    { username: 'manager', password: 'manager2026', name: 'Manager Persemaian', role: 'manager', nurseryId: 'all' },
     { username: 'sahril', password: 'sahril123', name: 'Sahril', role: 'staff', nurseryId: 'belakang_klinik' },
     { username: 'alamsyah', password: 'alamsyah123', name: 'Alamsyah', role: 'staff', nurseryId: 'laman_satong' },
     { username: 'novianti', password: 'novianti123', name: 'Novianti', role: 'staff', nurseryId: 'laman_satong' },
     { username: 'apriyadi', password: 'apriyadi123', name: 'Apriyadi', role: 'staff', nurseryId: 'laman_satong' },
     { username: 'joniardi', password: 'joniardi123', name: 'Joniardi', role: 'staff', nurseryId: 'sedahan_jaya' }
+  ],
+
+  SPECIES_GROUPS: [
+    'Tanaman Hutan / Kayu',
+    'Tanaman Buah / MPTS',
+    'Tanaman Endemik / Langka',
+    'Lainnya'
   ],
 
   NURSERIES: [

@@ -2,7 +2,7 @@
 
 (function () {
   const DB_NAME = 'asri_persemaian_db';
-  const DB_VERSION = 3;
+  const DB_VERSION = 4;
   let dbInstance = null;
 
   function openDB() {
@@ -62,6 +62,12 @@
           tsStore.createIndex('monthKey', 'monthKey', { unique: false });
           tsStore.createIndex('userId', 'userId', { unique: false });
           tsStore.createIndex('nurseryId', 'nurseryId', { unique: false });
+        }
+        if (!db.objectStoreNames.contains('monthlyReports')) {
+          const repStore = db.createObjectStore('monthlyReports', { keyPath: 'id' });
+          repStore.createIndex('monthKey', 'monthKey', { unique: false });
+          repStore.createIndex('nurseryId', 'nurseryId', { unique: false });
+          repStore.createIndex('status', 'status', { unique: false });
         }
       };
       req.onsuccess = (e) => {
@@ -193,27 +199,175 @@
     });
   }
 
-  async function listSpecies() {
+  async function listSpecies(includeInactive = false) {
     const rows = await getAll('species');
-    return rows.sort((a, b) => a.name.localeCompare(b.name, 'id'));
+    const filtered = includeInactive ? rows : rows.filter((s) => s.active !== false);
+    return filtered.sort((a, b) => a.name.localeCompare(b.name, 'id'));
   }
 
   async function addSpecies(names) {
     const list = Array.isArray(names) ? names : [names];
     const clean = list.map((s) => s.trim()).filter(Boolean);
     if (!clean.length) return 0;
-    const existing = new Set((await listSpecies()).map((s) => s.name.toLowerCase()));
+    const existing = new Set((await listSpecies(true)).map((s) => s.name.toLowerCase()));
     let added = 0;
     await withStore('species', 'readwrite', (store) => {
       clean.forEach((name) => {
         if (!existing.has(name.toLowerCase())) {
           existing.add(name.toLowerCase());
-          store.put({ name, createdAt: new Date().toISOString() });
+          store.put({
+            name,
+            category: 'Tanaman Hutan / Kayu',
+            scientificName: '',
+            nurseryScope: 'all',
+            active: true,
+            createdAt: new Date().toISOString()
+          });
           added++;
         }
       });
     });
     return added;
+  }
+
+  async function saveSpeciesMeta({ name, category, scientificName, nurseryScope, active }, auditUser) {
+    const cleanName = (name || '').trim();
+    if (!cleanName) throw new Error('Nama jenis bibit wajib diisi.');
+    const existing = await getOne('species', cleanName);
+    const nextRec = {
+      ...(existing || {}),
+      name: cleanName,
+      category: (category || existing?.category || 'Tanaman Hutan / Kayu').trim(),
+      scientificName: (scientificName ?? existing?.scientificName ?? '').trim(),
+      nurseryScope: nurseryScope || existing?.nurseryScope || 'all',
+      active: active !== undefined ? Boolean(active) : existing?.active !== false,
+      createdAt: existing?.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    await withStore('species', 'readwrite', (s) => s.put(nextRec));
+    if (auditUser) {
+      await addAuditLog({
+        action: existing ? 'species_update' : 'species_create',
+        targetType: 'species',
+        targetId: cleanName,
+        dataLabel: `Master Jenis Bibit: ${cleanName}`,
+        beforeValue: existing ? `${existing.category || '-'} (${existing.active === false ? 'Nonaktif' : 'Aktif'})` : '-',
+        afterValue: `${nextRec.category} (${nextRec.active ? 'Aktif' : 'Nonaktif'})`,
+        userId: auditUser.username || '',
+        userName: auditUser.name || '',
+        reason: existing ? 'Pembaruan master data bibit' : 'Penambahan jenis bibit baru'
+      });
+    }
+    return nextRec;
+  }
+
+  async function renameSpecies(oldName, newName, auditUser) {
+    const oldClean = (oldName || '').trim();
+    const newClean = (newName || '').trim();
+    if (!oldClean || !newClean) throw new Error('Nama lama dan nama baru wajib diisi.');
+    if (oldClean === newClean) return;
+    const allSp = await listSpecies(true);
+    if (allSp.some((s) => s.name.toLowerCase() === newClean.toLowerCase() && s.name !== oldClean)) {
+      throw new Error(`Jenis bibit "${newClean}" sudah ada di Master Data.`);
+    }
+    const oldRec = await getOne('species', oldClean);
+    if (!oldRec) throw new Error('Jenis bibit tidak ditemukan.');
+
+    await withStore('species', 'readwrite', (s) => {
+      s.delete(oldClean);
+      s.put({ ...oldRec, name: newClean, updatedAt: new Date().toISOString() });
+    });
+
+    const [txs, bases, beds, batches, maints] = await Promise.all([
+      getAll('transactions'),
+      getAll('baseStocks'),
+      getAll('beds'),
+      getAll('batches'),
+      getAll('maintenance')
+    ]);
+    const txUpd = txs.filter((t) => t.species === oldClean);
+    if (txUpd.length) {
+      await withStore('transactions', 'readwrite', (s) => txUpd.forEach((t) => s.put({ ...t, species: newClean })));
+    }
+    const baseUpd = bases.filter((b) => b.species === oldClean);
+    if (baseUpd.length) {
+      await withStore('baseStocks', 'readwrite', (s) => {
+        baseUpd.forEach((b) => {
+          s.delete(b.key);
+          s.put({ ...b, key: `${b.nurseryId}__${newClean}`, species: newClean });
+        });
+      });
+    }
+    const bedUpd = beds.filter((b) => b.species === oldClean);
+    if (bedUpd.length) {
+      await withStore('beds', 'readwrite', (s) => bedUpd.forEach((b) => s.put({ ...b, species: newClean })));
+    }
+    const batchUpd = batches.filter((b) => b.species === oldClean);
+    if (batchUpd.length) {
+      await withStore('batches', 'readwrite', (s) => batchUpd.forEach((b) => s.put({ ...b, species: newClean })));
+    }
+    const mntUpd = maints.filter((m) => m.species === oldClean);
+    if (mntUpd.length) {
+      await withStore('maintenance', 'readwrite', (s) => mntUpd.forEach((m) => s.put({ ...m, species: newClean })));
+    }
+
+    if (auditUser) {
+      await addAuditLog({
+        action: 'species_rename',
+        targetType: 'species',
+        targetId: newClean,
+        dataLabel: 'Ubah Nama Jenis Bibit',
+        beforeValue: oldClean,
+        afterValue: newClean,
+        userId: auditUser.username || '',
+        userName: auditUser.name || '',
+        reason: `Perubahan nama jenis bibit (${txUpd.length} transaksi diperbarui)`
+      });
+    }
+  }
+
+  async function toggleSpeciesActive(name, active, reason, auditUser) {
+    const rec = await getOne('species', name);
+    if (!rec) throw new Error('Jenis bibit tidak ditemukan.');
+    const next = { ...rec, active: Boolean(active), updatedAt: new Date().toISOString() };
+    await withStore('species', 'readwrite', (s) => s.put(next));
+    if (auditUser) {
+      await addAuditLog({
+        action: active ? 'species_activate' : 'species_archive',
+        targetType: 'species',
+        targetId: name,
+        dataLabel: `Status Jenis Bibit: ${name}`,
+        beforeValue: rec.active === false ? 'Nonaktif' : 'Aktif',
+        afterValue: next.active ? 'Aktif' : 'Nonaktif',
+        userId: auditUser.username || '',
+        userName: auditUser.name || '',
+        reason: reason || (active ? 'Diaktifkan kembali' : 'Diarsipkan / dinonaktifkan')
+      });
+    }
+    return next;
+  }
+
+  async function deleteSpeciesIfUnused(name, auditUser) {
+    const [txs, bases] = await Promise.all([getAll('transactions'), getAll('baseStocks')]);
+    const hasTx = txs.some((t) => t.species === name);
+    const hasBase = bases.some((b) => b.species === name && (Number(b.qty) || 0) > 0);
+    if (hasTx || hasBase) {
+      throw new Error(`"${name}" sudah memiliki riwayat transaksi/stok. Gunakan tombol Nonaktifkan agar data historis tetap aman.`);
+    }
+    await withStore('species', 'readwrite', (s) => s.delete(name));
+    if (auditUser) {
+      await addAuditLog({
+        action: 'species_delete',
+        targetType: 'species',
+        targetId: name,
+        dataLabel: `Hapus Jenis Bibit: ${name}`,
+        beforeValue: name,
+        afterValue: 'Dihapus',
+        userId: auditUser.username || '',
+        userName: auditUser.name || '',
+        reason: 'Jenis bibit belum memiliki transaksi'
+      });
+    }
   }
 
   async function setBaseStock(nurseryId, species, baseMonth, qty) {
@@ -515,7 +669,7 @@
    */
   async function getMonthlyNurseryReport(nurseryId, targetMonth) {
     const [speciesList, allTx, allBase] = await Promise.all([
-      listSpecies(),
+      listSpecies(true),
       getAll('transactions'),
       getAll('baseStocks')
     ]);
@@ -804,12 +958,15 @@
     return rows.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
   }
 
-  async function addAuditLog({ action, targetType, targetId, userId, userName, reason, detail }) {
+  async function addAuditLog({ action, targetType, targetId, dataLabel, beforeValue, afterValue, userId, userName, reason, detail }) {
     const record = {
       id: 'aud_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
       action,
       targetType,
       targetId,
+      dataLabel: dataLabel || '',
+      beforeValue: beforeValue !== undefined ? String(beforeValue) : '',
+      afterValue: afterValue !== undefined ? String(afterValue) : '',
       userId: userId || '',
       userName: userName || '',
       reason: reason || '',
@@ -835,7 +992,7 @@
   }
 
   async function exportBackupJSON() {
-    const [species, transactions, baseStocks, beds, batches, maintenance, auditLogs, sources] = await Promise.all([
+    const [species, transactions, baseStocks, beds, batches, maintenance, auditLogs, sources, timesheets, monthlyReports] = await Promise.all([
       getAll('species'),
       getAll('transactions'),
       getAll('baseStocks'),
@@ -843,7 +1000,9 @@
       getAll('batches'),
       getAll('maintenance'),
       getAll('auditLogs'),
-      getAll('sources')
+      getAll('sources'),
+      getAll('timesheets'),
+      getAll('monthlyReports')
     ]);
     return JSON.stringify(
       {
@@ -856,7 +1015,9 @@
         batches,
         maintenance,
         auditLogs,
-        sources
+        sources,
+        timesheets,
+        monthlyReports
       },
       null,
       2
@@ -887,6 +1048,12 @@
     }
     if (Array.isArray(data.sources)) {
       await withStore('sources', 'readwrite', (s) => data.sources.forEach((x) => s.put(x)));
+    }
+    if (Array.isArray(data.timesheets)) {
+      await withStore('timesheets', 'readwrite', (s) => data.timesheets.forEach((x) => s.put(x)));
+    }
+    if (Array.isArray(data.monthlyReports)) {
+      await withStore('monthlyReports', 'readwrite', (s) => data.monthlyReports.forEach((x) => s.put(x)));
     }
   }
 
@@ -963,7 +1130,156 @@
     return { byBed, byBatch };
   }
 
-  async function addStockAdjustment({ nurseryId, species, date, deltaQty, reason, recorder, userId }, isOnline) {
+  async function getMonthlyReportDoc(monthKey, nurseryId) {
+    return getOne('monthlyReports', `${monthKey}__${nurseryId}`);
+  }
+
+  async function listMonthlyReports(monthKey) {
+    const all = await getAll('monthlyReports');
+    return monthKey ? all.filter((r) => r.monthKey === monthKey) : all;
+  }
+
+  async function isMonthLocked(monthKey, nurseryId) {
+    const doc = await getMonthlyReportDoc(monthKey, nurseryId);
+    return Boolean(doc && (doc.status === 'submitted' || doc.status === 'reviewed'));
+  }
+
+  async function submitMonthlyReport({ monthKey, nurseryId, user, kendala, tindakLanjut }) {
+    const nursery = window.ASRI_DATA.NURSERIES.find((n) => n.id === nurseryId);
+    const [report, maints, existing] = await Promise.all([
+      getMonthlyNurseryReport(nurseryId, monthKey),
+      listMaintenance(nurseryId),
+      getMonthlyReportDoc(monthKey, nurseryId)
+    ]);
+    const monthMaints = maints.filter((m) => m.monthKey === monthKey);
+    const now = new Date().toISOString();
+    const revisions = Array.isArray(existing?.revisions) ? [...existing.revisions] : [];
+    revisions.push({
+      at: now,
+      by: user?.name || 'Koordinator',
+      action: 'submitted',
+      reason: existing?.status === 'draft' && revisions.length ? 'Submit ulang setelah revisi' : 'Finalisasi laporan bulanan'
+    });
+    const doc = {
+      id: `${monthKey}__${nurseryId}`,
+      monthKey,
+      nurseryId,
+      nurseryName: nursery ? nursery.name : nurseryId,
+      status: 'submitted',
+      submittedBy: user?.name || 'Koordinator',
+      submittedAt: now,
+      reviewedBy: existing?.reviewedBy || '',
+      reviewedAt: existing?.reviewedAt || '',
+      kendala: (kendala || '').trim(),
+      tindakLanjut: (tindakLanjut || '').trim(),
+      snapshot: {
+        totals: report.totals,
+        rows: report.rows,
+        maintenanceCount: monthMaints.length,
+        maintActivities: monthMaints.slice(0, 30)
+      },
+      revisions,
+      updatedAt: now
+    };
+    await withStore('monthlyReports', 'readwrite', (s) => s.put(doc));
+    await addAuditLog({
+      action: 'report_submit',
+      targetType: 'monthlyReport',
+      targetId: doc.id,
+      dataLabel: `Laporan Bulanan ${doc.nurseryName} (${monthKey})`,
+      beforeValue: existing?.status || 'draft',
+      afterValue: 'submitted',
+      userId: user?.username || '',
+      userName: user?.name || '',
+      reason: 'Finalisasi dan kirim laporan ke Manager'
+    });
+    return doc;
+  }
+
+  async function reviewMonthlyReport({ monthKey, nurseryId, user }) {
+    const existing = await getMonthlyReportDoc(monthKey, nurseryId);
+    if (!existing || existing.status === 'draft') {
+      throw new Error('Laporan belum disubmit oleh Koordinator.');
+    }
+    const now = new Date().toISOString();
+    const revisions = [...(existing.revisions || []), { at: now, by: user?.name || 'Manager', action: 'reviewed', reason: 'Ditinjau oleh Manager' }];
+    const doc = { ...existing, status: 'reviewed', reviewedBy: user?.name || 'Manager', reviewedAt: now, revisions, updatedAt: now };
+    await withStore('monthlyReports', 'readwrite', (s) => s.put(doc));
+    await addAuditLog({
+      action: 'report_review',
+      targetType: 'monthlyReport',
+      targetId: doc.id,
+      dataLabel: `Review Laporan ${doc.nurseryName} (${monthKey})`,
+      beforeValue: existing.status,
+      afterValue: 'reviewed',
+      userId: user?.username || '',
+      userName: user?.name || '',
+      reason: 'Peninjauan laporan bulanan oleh Manager'
+    });
+    return doc;
+  }
+
+  async function reopenMonthlyReport({ monthKey, nurseryId, user, reason }) {
+    if (!reason || !reason.trim()) throw new Error('Alasan pembukaan kembali laporan wajib diisi.');
+    const existing = await getMonthlyReportDoc(monthKey, nurseryId);
+    if (!existing) throw new Error('Dokumen laporan tidak ditemukan.');
+    const now = new Date().toISOString();
+    const revisions = [...(existing.revisions || []), { at: now, by: user?.name || 'Koordinator', action: 'reopened', reason: reason.trim() }];
+    const doc = { ...existing, status: 'draft', revisions, updatedAt: now };
+    await withStore('monthlyReports', 'readwrite', (s) => s.put(doc));
+    await addAuditLog({
+      action: 'report_reopen',
+      targetType: 'monthlyReport',
+      targetId: doc.id,
+      dataLabel: `Buka Kembali Laporan ${doc.nurseryName} (${monthKey})`,
+      beforeValue: existing.status,
+      afterValue: 'draft',
+      userId: user?.username || '',
+      userName: user?.name || '',
+      reason: reason.trim()
+    });
+    return doc;
+  }
+
+  async function updateTransaction(id, patch, auditUser) {
+    const existing = await getOne('transactions', id);
+    if (!existing) throw new Error('Transaksi tidak ditemukan.');
+    const targetMonth = (patch.date || existing.date).slice(0, 7);
+    if (await isMonthLocked(targetMonth, existing.nurseryId)) {
+      throw new Error(`Laporan bulan ${targetMonth} sudah disubmit/dikunci. Buka kembali laporan terlebih dahulu untuk mengedit.`);
+    }
+    const next = {
+      ...existing,
+      ...patch,
+      monthKey: targetMonth,
+      qty: patch.qty !== undefined ? Number(patch.qty) : existing.qty,
+      updatedAt: new Date().toISOString(),
+      syncStatus: 'pending'
+    };
+    await withStore('transactions', 'readwrite', (s) => s.put(next));
+    await addAuditLog({
+      action: 'tx_edit',
+      targetType: 'transaction',
+      targetId: id,
+      dataLabel: `Edit Transaksi (${existing.species})`,
+      beforeValue: `${existing.date} | ${existing.species} | ${existing.qty} btg`,
+      afterValue: `${next.date} | ${next.species} | ${next.qty} btg`,
+      userId: auditUser?.username || '',
+      userName: auditUser?.name || '',
+      reason: patch.editReason || 'Koreksi data transaksi oleh Koordinator'
+    });
+    return next;
+  }
+
+  async function addStockAdjustment({ nurseryId, species, date, actualQty, deltaQty, reason, recorder, userId }, isOnline) {
+    const monthKey = (date || new Date().toISOString().slice(0, 10)).slice(0, 7);
+    if (await isMonthLocked(monthKey, nurseryId)) {
+      throw new Error(`Laporan bulan ${monthKey} sudah disubmit/dikunci. Buka kembali laporan terlebih dahulu untuk penyesuaian stok.`);
+    }
+    const systemQty = await getAvailableStock(nurseryId, species, monthKey);
+    const computedActual = actualQty !== undefined ? Number(actualQty) : systemQty + (Number(deltaQty) || 0);
+    const computedDelta = deltaQty !== undefined && actualQty === undefined ? Number(deltaQty) : computedActual - systemQty;
+
     const tx = await addTransaction(
       {
         date,
@@ -971,10 +1287,10 @@
         species,
         type: 'opname',
         category: 'opname',
-        qty: Number(deltaQty) || 0,
+        qty: computedDelta,
         recorder,
         userId,
-        notes: `Penyesuaian Stok (Opname): ${reason}`
+        notes: `Penyesuaian Stok (Opname): ${reason} [Sistem: ${systemQty} → Aktual: ${computedActual}, Selisih: ${computedDelta >= 0 ? '+' : ''}${computedDelta}]`
       },
       isOnline
     );
@@ -982,10 +1298,13 @@
       action: 'stock_adjustment',
       targetType: 'transaction',
       targetId: tx.id,
+      dataLabel: `Penyesuaian Stok: ${species} (${nurseryId})`,
+      beforeValue: systemQty,
+      afterValue: computedActual,
       userId,
       userName: recorder,
       reason,
-      detail: `${nurseryId} | ${species} | delta: ${deltaQty}`
+      detail: `${nurseryId} | ${species} | sistem: ${systemQty} | aktual: ${computedActual} | selisih: ${computedDelta}`
     });
     return tx;
   }
@@ -1086,8 +1405,13 @@
     createAutoSnapshot,
     listSpecies,
     addSpecies,
+    saveSpeciesMeta,
+    renameSpecies,
+    toggleSpeciesActive,
+    deleteSpeciesIfUnused,
     setBaseStock,
     addTransaction,
+    updateTransaction,
     addTransfer,
     getAvailableStock,
     deleteTransaction,
@@ -1108,6 +1432,12 @@
     addAuditLog,
     listSources,
     addSource,
+    getMonthlyReportDoc,
+    listMonthlyReports,
+    isMonthLocked,
+    submitMonthlyReport,
+    reviewMonthlyReport,
+    reopenMonthlyReport,
     syncPending,
     getSyncUrl,
     setSyncUrl,

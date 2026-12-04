@@ -61,6 +61,7 @@
 
       <nav class="sidebar-nav" id="sidebarNav">
         <button type="button" class="sidebar-link active" data-nav="overview"><span class="sb-ico">🏠</span><span class="sb-txt">Dashboard</span></button>
+        <button type="button" class="sidebar-link" data-nav="manager_dash"><span class="sb-ico">👔</span><span class="sb-txt">Dashboard Manager</span></button>
         <button type="button" class="sidebar-link" data-nav="input"><span class="sb-ico">✏️</span><span class="sb-txt">Input Staf</span></button>
         <button type="button" class="sidebar-link" data-nav="dashboard"><span class="sb-ico">📊</span><span class="sb-txt">Rekap Koordinator</span></button>
         <button type="button" class="sidebar-link" data-nav="history"><span class="sb-ico">🕒</span><span class="sb-txt">Riwayat Transaksi</span></button>
@@ -71,6 +72,7 @@
         <button type="button" class="sidebar-link" data-nav="distribusi"><span class="sb-ico">🚚</span><span class="sb-txt">Distribusi Bibit</span></button>
         <button type="button" class="sidebar-link" data-nav="timesheet"><span class="sb-ico">📅</span><span class="sb-txt">Timesheet Harian</span></button>
         <button type="button" class="sidebar-link" data-nav="laporan"><span class="sb-ico">📄</span><span class="sb-txt">Laporan</span></button>
+        <button type="button" class="sidebar-link" data-nav="audit_log"><span class="sb-ico">📋</span><span class="sb-txt">Audit Log</span></button>
         <button type="button" class="sidebar-link" data-nav="settings"><span class="sb-ico">⚙️</span><span class="sb-txt">Master &amp; Pengaturan</span></button>
       </nav>
 
@@ -555,6 +557,79 @@
         </div>
         <div class="table-wrap" id="reportTableWrap"></div>
       </div>
+
+      <div class="card hidden" id="coordReportSubmitCard">
+        <h3 class="card-title">
+          <span>📤 Finalisasi &amp; Submit Laporan Bulanan ke Manager</span>
+          <span class="badge" id="coordReportStatusBadge">Draft</span>
+        </h3>
+        <div class="form-grid">
+          <div class="field">
+            <label for="submitNurserySelect">Pilih Persemaian</label>
+            <select id="submitNurserySelect"></select>
+          </div>
+          <div class="field">
+            <label for="coordKendalaInput">Kendala Selama Bulan Berjalan</label>
+            <input type="text" id="coordKendalaInput" placeholder="Contoh: Cuaca kering di minggu ke-2, serangan hama ringan" />
+          </div>
+          <div class="field">
+            <label for="coordTindakInput">Rencana Tindak Lanjut</label>
+            <input type="text" id="coordTindakInput" placeholder="Contoh: Penambahan naungan paranet &amp; penyiraman 2x sehari" />
+          </div>
+        </div>
+        <div class="toolbar" style="margin-top:12px;">
+          <button type="button" id="btnSubmitMonthlyReport" class="btn btn-primary">📤 Submit Laporan ke Manager</button>
+          <button type="button" id="btnReopenMonthlyReport" class="btn btn-outline hidden">🔓 Buka Kembali (Revisi)</button>
+          <button type="button" id="btnOpenStockAdjFromDash" class="btn btn-secondary">⚖️ Penyesuaian Stok</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 2B: DASHBOARD MANAGER (READ-ONLY + REVIEW) -->
+    <section id="view-manager" class="view hidden">
+      <div class="hero-nursery welcome-banner">
+        <div>
+          <small>Portal Peninjauan Eksekutif — Yayasan ASRI</small>
+          <div class="hero-stock" style="font-size:1.35rem;">Dashboard Manager Persemaian</div>
+          <small style="opacity:0.9;">Laporan bulanan tervalidasi &amp; final dari Koordinator Persemaian.</small>
+        </div>
+        <div class="toolbar">
+          <input type="month" id="mgrMonthInput" style="padding:7px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.4);background:#fff;color:#0f172a;font-weight:700;" />
+        </div>
+      </div>
+
+      <div class="kpi-grid kpi-grid-6" style="grid-template-columns:repeat(5,1fr);">
+        <div class="kpi-card"><small>Total Stok Seluruh Persemaian</small><strong id="mgrTotalStok">0</strong></div>
+        <div class="kpi-card"><small>Jumlah Jenis Bibit Aktif</small><strong id="mgrSpeciesCount">0</strong></div>
+        <div class="kpi-card"><small>Total Bibit Masuk</small><strong id="mgrMasuk" style="color:var(--blue-600);">0</strong></div>
+        <div class="kpi-card"><small>Total Bibit Keluar</small><strong id="mgrKeluar" style="color:var(--amber-600);">0</strong></div>
+        <div class="kpi-card"><small>Ringkasan Survival Rate</small><strong id="mgrSurvival" style="color:var(--green-800);">-</strong></div>
+      </div>
+
+      <div class="card" style="margin-top:16px;">
+        <h2 class="card-title"><span>📋 Status Laporan Bulanan Setiap Persemaian</span></h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Persemaian</th>
+                <th>Periode</th>
+                <th>Status</th>
+                <th>Stok Akhir</th>
+                <th>Koordinator</th>
+                <th>Tanggal Submit</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="mgrReportsBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title"><span>📥 Daftar Laporan Baru Disubmit Koordinator</span></h2>
+        <div id="mgrSubmittedList" class="ov-activity-list"></div>
+      </div>
     </section>
 
     <!-- VIEW 3: RIWAYAT -->
@@ -631,23 +706,35 @@
     <!-- VIEW 4: MASTER & PENGATURAN -->
     <section id="view-settings" class="view hidden">
       <div class="card">
-        <h2 class="card-title">Tambah Master Jenis Bibit</h2>
-        <p style="font-size: 0.85rem; color: var(--slate-500); margin-top: 0;">
-          Tambahkan jenis bibit baru di luar daftar awal (bisa tempel banyak sekaligus dari Excel, 1 baris per jenis).
-        </p>
-        <div class="field">
-          <textarea id="bulkSpeciesInput" rows="4" placeholder="Contoh:&#10;Meranti Merah&#10;Ulin&#10;Tengkawang"></textarea>
+        <h2 class="card-title">
+          <span>🌱 Master Data Bibit (Terpusat)</span>
+          <div class="toolbar">
+            <button type="button" id="btnNewSpeciesModal" class="btn btn-primary" style="padding:7px 12px;font-size:0.82rem;">+ Tambah Jenis Bibit</button>
+            <button type="button" id="btnOpenStockAdjFromMaster" class="btn btn-secondary" style="padding:7px 12px;font-size:0.82rem;">⚖️ Penyesuaian Stok</button>
+          </div>
+        </h2>
+        <div class="toolbar" style="margin-bottom:10px;justify-content:space-between;">
+          <input type="text" id="masterSpeciesSearch" placeholder="Cari nama atau kelompok jenis bibit..." style="padding:8px 10px;border:1.5px solid var(--slate-200);border-radius:8px;min-width:220px;flex:1;" />
+          <label style="font-size:0.82rem;display:flex;align-items:center;gap:6px;"><input type="checkbox" id="chkShowInactiveSpecies" checked /> Tampilkan Arsip/Nonaktif</label>
         </div>
-        <div style="margin-top: 10px;">
-          <button type="button" id="btnAddSpecies" class="btn btn-primary">➕ Tambahkan Jenis Bibit</button>
-        </div>
-        <div class="species-chips" id="speciesChips"></div>
+        <div class="table-wrap" id="masterSpeciesTableWrap" style="max-height:360px;overflow:auto;"></div>
+
+        <details style="margin-top:12px;">
+          <summary style="cursor:pointer;font-size:0.84rem;font-weight:600;color:var(--green-800);">+ Tambah Banyak Sekaligus (Tempel dari Excel)</summary>
+          <div class="field" style="margin-top:8px;">
+            <textarea id="bulkSpeciesInput" rows="3" placeholder="Contoh:&#10;Meranti Merah&#10;Ulin&#10;Tengkawang"></textarea>
+          </div>
+          <div style="margin-top:8px;">
+            <button type="button" id="btnAddSpecies" class="btn btn-primary">➕ Tambahkan Jenis Bibit</button>
+          </div>
+        </details>
+        <div class="species-chips hidden" id="speciesChips"></div>
       </div>
 
-      <div class="card">
-        <h2 class="card-title">📋 Penyesuaian Stok Berbasis Transaksi (Stock Opname)</h2>
+      <div class="card" id="stockAdjustmentCard">
+        <h2 class="card-title">⚖️ Penyesuaian Stok Aktual (Stock Adjustment)</h2>
         <p style="font-size: 0.84rem; color: var(--slate-500); margin-top: 0;">
-          Perubahan stok hanya dilakukan melalui transaksi penyesuaian (<code>opname</code>) agar riwayat dan jejak audit tetap tercatat. Gunakan angka positif (misal <code>50</code>) untuk menambah atau negatif (misal <code>-20</code>) untuk mengurangi.
+          Masukkan <b>jumlah stok aktual lapangan</b> hasil pengecekan. Sistem otomatis menghitung selisih dari stok tercatat dan menyimpannya ke transaksi <code>opname</code> serta Audit Log.
         </p>
         <form id="baseStockForm" class="form-grid">
           <div class="field">
@@ -661,17 +748,19 @@
           <div class="field">
             <label for="baseSpecies">Jenis Bibit</label>
             <input type="text" id="baseSpecies" list="speciesDatalist" required />
+            <small id="baseSystemStockHint" class="stock-hint">Stok tercatat sistem: -</small>
           </div>
           <div class="field">
-            <label for="baseQty">Selisih Penyesuaian (+/- batang)</label>
-            <input type="number" id="baseQty" step="1" placeholder="Contoh: 50 atau -15" required />
+            <label for="baseQty">Jumlah Stok Aktual Lapangan (batang)</label>
+            <input type="number" id="baseQty" min="0" step="1" placeholder="Masukkan total aktual di lapangan" required />
+            <small id="baseDeltaHint" class="stock-hint"></small>
           </div>
           <div class="field" style="grid-column: 1 / -1;">
-            <label for="baseReason">Alasan Penyesuaian (Wajib)</label>
+            <label for="baseReason">Alasan Penyesuaian (Wajib untuk Audit Log)</label>
             <input type="text" id="baseReason" placeholder="Contoh: Hasil hitung ulang fisik bedeng akhir bulan" required />
           </div>
           <div style="grid-column: 1 / -1;">
-            <button type="submit" class="btn btn-outline">💾 Catat Penyesuaian Stok (Opname)</button>
+            <button type="submit" class="btn btn-outline">💾 Simpan Penyesuaian Stok</button>
           </div>
         </form>
       </div>
@@ -818,6 +907,73 @@
         <button type="button" id="btnCloseModal" class="btn btn-secondary" style="padding: 5px 10px;">✕</button>
       </div>
       <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <div id="speciesModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="card-title">
+        <span id="speciesModalTitle">Tambah Jenis Bibit</span>
+        <button type="button" id="btnCloseSpeciesModal" class="btn btn-secondary" style="padding:5px 10px;">✕</button>
+      </div>
+      <form id="speciesMetaForm">
+        <input type="hidden" id="spEditOldName" />
+        <div class="field" style="margin-bottom:10px;">
+          <label for="spNameInput">Nama Jenis Bibit</label>
+          <input type="text" id="spNameInput" required />
+        </div>
+        <div class="field" style="margin-bottom:10px;">
+          <label for="spGroupInput">Kelompok / Kategori Bibit</label>
+          <select id="spGroupInput">
+            <option value="Tanaman Hutan / Kayu">Tanaman Hutan / Kayu</option>
+            <option value="Tanaman Buah / MPTS">Tanaman Buah / MPTS</option>
+            <option value="Tanaman Endemik / Langka">Tanaman Endemik / Langka</option>
+            <option value="Lainnya">Lainnya</option>
+          </select>
+        </div>
+        <div class="field" style="margin-bottom:10px;">
+          <label for="spSciInput">Nama Ilmiah (opsional)</label>
+          <input type="text" id="spSciInput" placeholder="Contoh: Shorea laevis" />
+        </div>
+        <div class="field" style="margin-bottom:14px;">
+          <label for="spScopeInput">Cakupan Lokasi Persemaian</label>
+          <select id="spScopeInput"></select>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">💾 Simpan Master Jenis Bibit</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="editTxModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="card-title">
+        <span>✏️ Koreksi Transaksi (Koordinator)</span>
+        <button type="button" id="btnCloseEditTxModal" class="btn btn-secondary" style="padding:5px 10px;">✕</button>
+      </div>
+      <form id="editTxForm">
+        <input type="hidden" id="editTxId" />
+        <div class="field" style="margin-bottom:10px;">
+          <label for="editTxDate">Tanggal</label>
+          <input type="date" id="editTxDate" required />
+        </div>
+        <div class="field" style="margin-bottom:10px;">
+          <label for="editTxSpecies">Jenis Bibit</label>
+          <input type="text" id="editTxSpecies" list="speciesDatalist" required />
+        </div>
+        <div class="field" style="margin-bottom:10px;">
+          <label for="editTxQty">Jumlah (batang)</label>
+          <input type="number" id="editTxQty" min="1" step="1" required />
+        </div>
+        <div class="field" style="margin-bottom:10px;">
+          <label for="editTxNotes">Catatan</label>
+          <input type="text" id="editTxNotes" />
+        </div>
+        <div class="field" style="margin-bottom:14px;">
+          <label for="editTxReason">Alasan Koreksi (Wajib untuk Audit Log)</label>
+          <input type="text" id="editTxReason" placeholder="Contoh: Salah input jumlah dari staf" required />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">💾 Simpan Koreksi</button>
+      </form>
     </div>
   </div>
 

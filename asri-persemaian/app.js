@@ -12,7 +12,7 @@
     try {
       const saved = JSON.parse(localStorage.getItem('asri_users_v1') || 'null');
       if (Array.isArray(saved) && saved.length) {
-        if (!localStorage.getItem('asri_users_named_v2')) {
+        if (!localStorage.getItem('asri_users_named_v3')) {
           const oldDefaults = new Set(['superadmin', 'kepala_satong', 'staf_satong', 'staf_klinik', 'staf_sedahan']);
           const kept = saved.filter((u) => !oldDefaults.has(u.username));
           const map = new Map(kept.map((u) => [u.username, u]));
@@ -22,6 +22,7 @@
           const migrated = Array.from(map.values());
           localStorage.setItem('asri_users_v1', JSON.stringify(migrated));
           localStorage.setItem('asri_users_named_v2', '1');
+          localStorage.setItem('asri_users_named_v3', '1');
           return migrated;
         }
         return saved;
@@ -56,12 +57,18 @@
     return role === 'coordinator' || role === 'super_admin';
   }
 
+  function isManagerOnlyRole(role) {
+    return role === 'manager';
+  }
+
   function applyRolePermissions(user) {
     state.currentUser = user;
     const isCoord = isManagerRole(user.role);
+    const isMgrOnly = isManagerOnlyRole(user.role);
     const roleLabels = {
       super_admin: 'Super Admin',
       coordinator: 'Koordinator',
+      manager: 'Manager',
       head: 'Kepala Persemaian',
       staff: 'Staf Lapangan'
     };
@@ -71,10 +78,18 @@
     if (sbUserName) sbUserName.textContent = user.name;
     if (sbUserRole) sbUserRole.textContent = roleLabels[user.role] || user.role;
 
-    // Hak akses Sidebar (Koordinator vs Staf)
+    // Hak akses Sidebar (Staff vs Koordinator vs Manager)
     const coordOnlyNavs = new Set(['dashboard', 'data_bibit', 'data_persemaian', 'laporan', 'settings']);
+    const mgrAllowedNavs = new Set(['manager_dash', 'dashboard', 'history', 'laporan', 'audit_log']);
     document.querySelectorAll('#sidebarNav .sidebar-link').forEach((btn) => {
-      btn.classList.toggle('hidden', !isCoord && coordOnlyNavs.has(btn.dataset.nav));
+      const nav = btn.dataset.nav;
+      if (isMgrOnly) {
+        btn.classList.toggle('hidden', !mgrAllowedNavs.has(nav));
+      } else if (isCoord) {
+        btn.classList.remove('hidden');
+      } else {
+        btn.classList.toggle('hidden', coordOnlyNavs.has(nav) || nav === 'manager_dash' || nav === 'audit_log');
+      }
     });
 
     // Staf & Kepala Persemaian bisa melihat Input, Rekap (persemaiannya sendiri), dan Riwayat; Master & Data khusus Koordinator/Super Admin
@@ -82,21 +97,22 @@
     document.querySelectorAll('[data-view="settings"]').forEach((el) => {
       el.classList.toggle('hidden', !isCoord);
     });
+    document.getElementById('coordReportSubmitCard')?.classList.toggle('hidden', !isCoord);
 
     // Atur subtab Rekap sesuai peran
     document.querySelectorAll('#reportSubtabs .subtab').forEach((btn) => {
-      if (isCoord) {
+      if (isCoord || isMgrOnly) {
         btn.classList.remove('hidden');
       } else {
         btn.classList.toggle('hidden', btn.dataset.sheet !== user.nurseryId && btn.dataset.sheet !== 'bedeng_batch' && btn.dataset.sheet !== 'timesheet');
       }
     });
-    state.reportSheet = isCoord ? 'stok_bibit' : user.nurseryId;
+    state.reportSheet = isCoord || isMgrOnly ? 'stok_bibit' : user.nurseryId;
     document.querySelectorAll('#reportSubtabs .subtab').forEach((b) => {
       b.classList.toggle('active', b.dataset.sheet === state.reportSheet);
     });
-    document.getElementById('btnExportXlsx')?.classList.toggle('hidden', !isCoord);
-    document.getElementById('dashboardCharts')?.classList.toggle('hidden', !isCoord);
+    document.getElementById('btnExportXlsx')?.classList.toggle('hidden', !(isCoord || isMgrOnly));
+    document.getElementById('dashboardCharts')?.classList.toggle('hidden', !(isCoord || isMgrOnly));
 
     // Kunci persemaian jika login sebagai Staf
     const txNursery = document.getElementById('txNursery');
@@ -194,6 +210,7 @@
   async function navigateByNavKey(navKey) {
     const labels = {
       overview: 'Dashboard',
+      manager_dash: 'Dashboard Manager',
       input: 'Input Staf',
       dashboard: 'Rekap Koordinator',
       history: 'Riwayat Transaksi',
@@ -204,6 +221,7 @@
       distribusi: 'Distribusi Bibit',
       timesheet: 'Timesheet Harian',
       laporan: 'Laporan',
+      audit_log: 'Audit Log',
       settings: 'Master & Pengaturan'
     };
     const title = labels[navKey] || 'Dashboard';
@@ -218,8 +236,11 @@
     closeMobileSidebar();
 
     const isCoord = isManagerRole(state.currentUser?.role);
+    const isMgrOnly = isManagerOnlyRole(state.currentUser?.role);
     if (navKey === 'overview') {
       await switchView('overview');
+    } else if (navKey === 'manager_dash') {
+      await switchView('manager');
     } else if (navKey === 'input') {
       await switchView('input');
       setInputMode('tx');
@@ -235,7 +256,7 @@
       await switchView('input');
       setInputMode('timesheet');
     } else if (navKey === 'dashboard') {
-      setReportSubtab(isCoord ? 'stok_bibit' : state.currentUser?.nurseryId || 'laman_satong');
+      setReportSubtab(isCoord || isMgrOnly ? 'stok_bibit' : state.currentUser?.nurseryId || 'laman_satong');
       await switchView('dashboard');
     } else if (navKey === 'data_persemaian') {
       setReportSubtab(isCoord ? 'laman_satong' : state.currentUser?.nurseryId || 'laman_satong');
@@ -244,14 +265,17 @@
       setReportSubtab('bedeng_batch');
       await switchView('dashboard');
     } else if (navKey === 'laporan') {
-      setReportSubtab(isCoord ? 'timesheet' : state.currentUser?.nurseryId || 'laman_satong');
+      setReportSubtab(isCoord || isMgrOnly ? 'timesheet' : state.currentUser?.nurseryId || 'laman_satong');
       await switchView('dashboard');
       document.getElementById('btnExportXlsx')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     } else if (navKey === 'history') {
       await switchView('history');
+    } else if (navKey === 'audit_log') {
+      await switchView('history');
+      document.querySelector('#historyModeTabs [data-hist-mode="audit"]')?.click();
     } else if (navKey === 'data_bibit') {
       await switchView('settings');
-      document.getElementById('bulkSpeciesInput')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      document.getElementById('masterSpeciesSearch')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     } else if (navKey === 'settings') {
       await switchView('settings');
     }
@@ -398,6 +422,7 @@
       sec.classList.toggle('hidden', sec.id !== `view-${viewName}`);
     });
     if (viewName === 'overview') await renderOverviewDashboard();
+    if (viewName === 'manager') await renderManagerDashboard();
     if (viewName === 'input') updateHeroNursery();
     if (viewName === 'dashboard') {
       await renderDashboard();
@@ -448,6 +473,10 @@
     document.getElementById('tsNursery').innerHTML = optionsHtml;
     document.getElementById('bedNursery').innerHTML = optionsHtml;
     document.getElementById('newUserNursery').innerHTML = '<option value="all">Semua Persemaian</option>' + optionsHtml;
+    const spScopeEl = document.getElementById('spScopeInput');
+    if (spScopeEl) spScopeEl.innerHTML = '<option value="all">Semua Persemaian</option>' + optionsHtml;
+    const subNurseryEl = document.getElementById('submitNurserySelect');
+    if (subNurseryEl) subNurseryEl.innerHTML = optionsHtml;
     document.getElementById('reportNurseryFilter').innerHTML = '<option value="all">Semua Lokasi</option>' + optionsHtml;
     document.getElementById('txToNursery').value = 'belakang_klinik';
 
@@ -515,15 +544,110 @@
   }
 
   async function refreshSpeciesList() {
-    const list = await window.ASRI_DB.listSpecies();
+    const list = await window.ASRI_DB.listSpecies(false);
     const dl = document.getElementById('speciesDatalist');
-    dl.innerHTML = list.map((s) => `<option value="${escapeHtml(s.name)}">`).join('');
+    if (dl) dl.innerHTML = list.map((s) => `<option value="${escapeHtml(s.name)}">`).join('');
+  }
+
+  function openSpeciesModal(sp = null) {
+    const modal = document.getElementById('speciesModal');
+    if (!modal) return;
+    document.getElementById('speciesModalTitle').textContent = sp ? `Edit Master Bibit: ${sp.name}` : '+ Tambah Jenis Bibit Baru';
+    document.getElementById('spEditOldName').value = sp ? sp.name : '';
+    document.getElementById('spNameInput').value = sp ? sp.name : '';
+    document.getElementById('spGroupInput').value = sp?.category || 'Tanaman Hutan / Kayu';
+    document.getElementById('spSciInput').value = sp?.scientificName || '';
+    document.getElementById('spScopeInput').value = sp?.nurseryScope || 'all';
+    modal.classList.remove('hidden');
   }
 
   async function renderSpeciesChips() {
-    const list = await window.ASRI_DB.listSpecies();
-    const wrap = document.getElementById('speciesChips');
-    wrap.innerHTML = list.map((s) => `<span class="chip">${escapeHtml(s.name)}</span>`).join('');
+    const all = await window.ASRI_DB.listSpecies(true);
+    const q = (document.getElementById('masterSpeciesSearch')?.value || '').trim().toLowerCase();
+    const showInactive = document.getElementById('chkShowInactiveSpecies')?.checked !== false;
+    const filtered = all.filter((s) => {
+      if (!showInactive && s.active === false) return false;
+      if (!q) return true;
+      return `${s.name} ${s.category || ''} ${s.scientificName || ''}`.toLowerCase().includes(q);
+    });
+    const wrap = document.getElementById('masterSpeciesTableWrap');
+    if (wrap) {
+      wrap.innerHTML = `<table>
+        <thead><tr><th>No</th><th>Jenis Bibit</th><th>Kelompok</th><th>Lokasi</th><th>Status</th><th>Aksi</th></tr></thead>
+        <tbody>${
+          filtered.length
+            ? filtered
+                .map((s, i) => {
+                  const isAct = s.active !== false;
+                  const scopeLabel = s.nurseryScope && s.nurseryScope !== 'all' ? getNurseryShort(s.nurseryScope) : 'Semua';
+                  return `<tr style="${isAct ? '' : 'opacity:0.6;'}">
+                    <td>${i + 1}</td>
+                    <td><strong>${escapeHtml(s.name)}</strong>${s.scientificName ? `<br><small style="color:var(--slate-500)"><i>${escapeHtml(s.scientificName)}</i></small>` : ''}</td>
+                    <td>${escapeHtml(s.category || 'Tanaman Hutan / Kayu')}</td>
+                    <td>${escapeHtml(scopeLabel)}</td>
+                    <td><span class="badge ${isAct ? 'badge-synced' : 'badge-voided'}">${isAct ? 'Aktif' : 'Nonaktif'}</span></td>
+                    <td class="toolbar" style="gap:4px;">
+                      <button type="button" class="btn btn-secondary" style="padding:4px 8px;font-size:0.74rem;" data-sp-edit="${escapeHtml(s.name)}">Edit Data</button>
+                      <button type="button" class="btn btn-secondary" style="padding:4px 8px;font-size:0.74rem;" data-sp-adj="${escapeHtml(s.name)}">Penyesuaian Stok</button>
+                      <button type="button" class="btn ${isAct ? 'btn-danger' : 'btn-primary'}" style="padding:4px 8px;font-size:0.74rem;" data-sp-toggle="${escapeHtml(s.name)}" data-sp-next="${isAct ? '0' : '1'}">${isAct ? 'Nonaktifkan' : 'Aktifkan'}</button>
+                    </td>
+                  </tr>`;
+                })
+                .join('')
+            : '<tr><td colspan="6" style="text-align:center;color:var(--slate-500)">Tidak ada jenis bibit</td></tr>'
+        }</tbody>
+      </table>`;
+
+      const spMap = new Map(all.map((s) => [s.name, s]));
+      wrap.querySelectorAll('[data-sp-edit]').forEach((btn) => {
+        btn.addEventListener('click', () => openSpeciesModal(spMap.get(btn.dataset.spEdit)));
+      });
+      wrap.querySelectorAll('[data-sp-adj]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          document.getElementById('baseSpecies').value = btn.dataset.spAdj;
+          await refreshStockAdjustmentHint();
+          document.getElementById('stockAdjustmentCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      });
+      wrap.querySelectorAll('[data-sp-toggle]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const spName = btn.dataset.spToggle;
+          const nextActive = btn.dataset.spNext === '1';
+          const reason = nextActive ? 'Diaktifkan kembali oleh Koordinator' : prompt(`Alasan menonaktifkan jenis bibit "${spName}"?`, 'Sudah tidak digunakan');
+          if (!nextActive && reason === null) return;
+          await window.ASRI_DB.toggleSpeciesActive(spName, nextActive, reason || '', state.currentUser);
+          await refreshSpeciesList();
+          await renderSpeciesChips();
+          showToast(nextActive ? `✅ ${spName} diaktifkan kembali.` : `🚫 ${spName} dinonaktifkan (arsip aman).`);
+        });
+      });
+    }
+    const chips = document.getElementById('speciesChips');
+    if (chips) chips.innerHTML = all.filter((s) => s.active !== false).map((s) => `<span class="chip">${escapeHtml(s.name)}</span>`).join('');
+  }
+
+  async function refreshStockAdjustmentHint() {
+    const hint = document.getElementById('baseSystemStockHint');
+    const deltaHint = document.getElementById('baseDeltaHint');
+    if (!hint) return;
+    const nurseryId = document.getElementById('baseNursery')?.value;
+    const species = (document.getElementById('baseSpecies')?.value || '').trim();
+    const dateVal = document.getElementById('baseMonth')?.value || new Date().toISOString().slice(0, 10);
+    if (!nurseryId || !species) {
+      hint.textContent = 'Stok tercatat sistem: -';
+      if (deltaHint) deltaHint.textContent = '';
+      return;
+    }
+    const sysQty = await window.ASRI_DB.getAvailableStock(nurseryId, species, dateVal.slice(0, 7));
+    hint.textContent = `Stok tercatat sistem: ${fmtNum(sysQty)} batang`;
+    const actualRaw = document.getElementById('baseQty')?.value;
+    if (deltaHint && actualRaw !== '' && actualRaw !== undefined) {
+      const diff = Number(actualRaw) - sysQty;
+      deltaHint.textContent = `Selisih penyesuaian: ${diff >= 0 ? '+' : ''}${fmtNum(diff)} batang`;
+      deltaHint.classList.toggle('warn', diff < 0);
+    } else if (deltaHint) {
+      deltaHint.textContent = '';
+    }
   }
 
   function updateFormForType(type) {
@@ -671,13 +795,150 @@
         (l) => `
       <tr>
         <td>${escapeHtml((l.createdAt || '').slice(0, 16).replace('T', ' '))}</td>
-        <td><strong>${escapeHtml(l.action)}</strong></td>
+        <td><strong>${escapeHtml(l.action)}</strong>${l.dataLabel ? `<br><small style="color:var(--slate-500)">${escapeHtml(l.dataLabel)}</small>` : ''}</td>
         <td>${escapeHtml(l.userName || l.userId)}</td>
         <td>${escapeHtml(l.reason)}</td>
-        <td>${escapeHtml(l.detail)}</td>
+        <td>${l.beforeValue || l.afterValue ? `<code>${escapeHtml(l.beforeValue || '-')}</code> → <code>${escapeHtml(l.afterValue || '-')}</code><br>` : ''}${escapeHtml(l.detail)}</td>
       </tr>`
       )
       .join('');
+  }
+
+  async function renderCoordReportSubmitBar() {
+    const card = document.getElementById('coordReportSubmitCard');
+    if (!card || !isManagerRole(state.currentUser?.role)) return;
+    const sel = document.getElementById('submitNurserySelect');
+    const nurseryId = sel?.value || window.ASRI_DATA.NURSERIES[0].id;
+    const doc = await window.ASRI_DB.getMonthlyReportDoc(state.reportMonth, nurseryId);
+    const status = doc?.status || 'draft';
+    const badge = document.getElementById('coordReportStatusBadge');
+    if (badge) {
+      badge.textContent = status === 'reviewed' ? 'Reviewed (Manager)' : status === 'submitted' ? 'Submitted (Terkunci)' : 'Draft';
+      badge.className = 'badge ' + (status === 'reviewed' ? 'badge-synced' : status === 'submitted' ? 'badge-pending' : '');
+    }
+    const kEl = document.getElementById('coordKendalaInput');
+    const tEl = document.getElementById('coordTindakInput');
+    if (kEl && doc?.kendala !== undefined) kEl.value = doc.kendala || '';
+    if (tEl && doc?.tindakLanjut !== undefined) tEl.value = doc.tindakLanjut || '';
+    const isLocked = status === 'submitted' || status === 'reviewed';
+    document.getElementById('btnSubmitMonthlyReport')?.classList.toggle('hidden', isLocked);
+    document.getElementById('btnReopenMonthlyReport')?.classList.toggle('hidden', !isLocked);
+  }
+
+  function openReportSnapshotModal(doc, liveReport, maints) {
+    const snap = doc?.snapshot || liveReport;
+    const totals = snap.totals || {};
+    const rows = snap.rows || [];
+    const actList = doc?.snapshot?.maintActivities || maints || [];
+    const revs = doc?.revisions || [];
+    const rowsHtml = rows
+      .filter((r) => r.stokAkhir > 0 || r.totalMasuk > 0 || r.totalKeluar > 0)
+      .map((r) => `<tr><td>${escapeHtml(r.species)}</td><td class="num">${fmtNum(r.stokAwal)}</td><td class="num">${fmtNum(r.totalMasuk)}</td><td class="num">${fmtNum(r.totalKeluar)}</td><td class="num">${fmtNum(r.mati)}</td><td class="num"><b>${fmtNum(r.stokAkhir)}</b></td></tr>`)
+      .join('');
+    openModal(
+      `Laporan Bulanan: ${escapeHtml(doc?.nurseryName || '')} (${escapeHtml(doc?.monthKey || '')})`,
+      `<div style="font-size:0.85rem;line-height:1.55;">
+        <div><b>Status:</b> ${escapeHtml((doc?.status || 'draft').toUpperCase())} | <b>Koordinator:</b> ${escapeHtml(doc?.submittedBy || '-')} | <b>Tgl Submit:</b> ${escapeHtml((doc?.submittedAt || '-').slice(0, 16).replace('T', ' '))}</div>
+        <div style="margin:6px 0;"><b>Stok Awal:</b> ${fmtNum(totals.stokAwal)} | <b>Masuk:</b> ${fmtNum(totals.totalMasuk)} (Semai: ${fmtNum(totals.disemai_cabutan)}, Pasien: ${fmtNum(totals.bibit_pasien)}, Sahut: ${fmtNum(totals.bibit_sahut)}, UMKM: ${fmtNum(totals.umkm)}) | <b>Keluar:</b> ${fmtNum(totals.totalKeluar)} (Reboisasi: ${fmtNum(totals.reboisasi)}, GTF: ${fmtNum(totals.gtf)}, Lain: ${fmtNum(totals.lain_lain)}) | <b>Mati:</b> ${fmtNum(totals.mati)} | <b>Stok Akhir:</b> <b>${fmtNum(totals.stokAkhir)}</b></div>
+        <div><b>Kendala:</b> ${escapeHtml(doc?.kendala || '-')}</div>
+        <div><b>Tindak Lanjut:</b> ${escapeHtml(doc?.tindakLanjut || '-')}</div>
+        <div style="margin-top:8px;"><b>Kegiatan Bulan Berjalan (${actList.length}):</b> ${actList.slice(0, 5).map((m) => `${escapeHtml(m.date)} ${escapeHtml(m.activityType)}`).join(', ') || '-'}</div>
+        <div class="table-wrap" style="margin-top:10px;max-height:220px;overflow:auto;">
+          <table><thead><tr><th>Jenis</th><th>Awal</th><th>Masuk</th><th>Keluar</th><th>Mati</th><th>Akhir</th></tr></thead><tbody>${rowsHtml || '<tr><td colspan="6">Tidak ada data</td></tr>'}</tbody></table>
+        </div>
+        ${revs.length ? `<div style="margin-top:8px;font-size:0.76rem;color:var(--slate-500);"><b>Riwayat Revisi:</b> ${revs.map((rv) => `${rv.at.slice(0, 16).replace('T', ' ')} (${rv.action} oleh ${escapeHtml(rv.by)}: ${escapeHtml(rv.reason)})`).join(' • ')}</div>` : ''}
+      </div>`
+    );
+  }
+
+  async function renderManagerDashboard() {
+    const monthEl = document.getElementById('mgrMonthInput');
+    if (monthEl && !monthEl.value) monthEl.value = state.reportMonth;
+    const monthKey = monthEl?.value || state.reportMonth;
+    const [summary, speciesList, docs, allMaints] = await Promise.all([
+      window.ASRI_DB.getCombinedSummary(monthKey),
+      window.ASRI_DB.listSpecies(false),
+      window.ASRI_DB.listMonthlyReports(monthKey),
+      window.ASRI_DB.listMaintenance('all')
+    ]);
+    const docMap = new Map(docs.map((d) => [d.nurseryId, d]));
+    const tot = summary.combinedTotals;
+    const denom = tot.stokAwal + tot.totalMasuk;
+    const surv = denom > 0 ? `${(((denom - tot.mati) / denom) * 100).toFixed(1)}%` : 'Belum tersedia';
+
+    document.getElementById('mgrTotalStok').textContent = fmtNum(tot.stokAkhir);
+    document.getElementById('mgrSpeciesCount').textContent = fmtNum(speciesList.length);
+    document.getElementById('mgrMasuk').textContent = fmtNum(tot.totalMasuk);
+    document.getElementById('mgrKeluar').textContent = fmtNum(tot.totalKeluar);
+    document.getElementById('mgrSurvival').textContent = surv;
+
+    const tbody = document.getElementById('mgrReportsBody');
+    const isMgrOnly = isManagerOnlyRole(state.currentUser?.role);
+    if (tbody) {
+      tbody.innerHTML = summary.reports
+        .map(({ nursery, report }) => {
+          const doc = docMap.get(nursery.id);
+          const status = doc?.status || 'draft';
+          const badgeCls = status === 'reviewed' ? 'badge-synced' : status === 'submitted' ? 'badge-pending' : '';
+          const stokAkhirVal = doc?.snapshot?.totals?.stokAkhir ?? report.totals.stokAkhir;
+          return `<tr>
+            <td><strong>${escapeHtml(nursery.name)}</strong></td>
+            <td>${escapeHtml(monthKey)}</td>
+            <td><span class="badge ${badgeCls}">${status.toUpperCase()}</span></td>
+            <td class="num"><strong>${fmtNum(stokAkhirVal)}</strong></td>
+            <td>${escapeHtml(doc?.submittedBy || '-')}</td>
+            <td>${escapeHtml(doc?.submittedAt ? doc.submittedAt.slice(0, 16).replace('T', ' ') : '-')}</td>
+            <td class="toolbar" style="gap:4px;">
+              <button type="button" class="btn btn-secondary" style="padding:4px 8px;font-size:0.75rem;" data-mgr-view="${nursery.id}">👁️ Lihat Laporan</button>
+              <button type="button" class="btn btn-secondary" style="padding:4px 8px;font-size:0.75rem;" data-mgr-pdf="${nursery.id}">📄 Unduh PDF</button>
+              <button type="button" class="btn btn-secondary" style="padding:4px 8px;font-size:0.75rem;" data-mgr-xls="${nursery.id}">📥 Unduh Excel</button>
+              ${status === 'submitted' && (isMgrOnly || isManagerRole(state.currentUser?.role)) ? `<button type="button" class="btn btn-primary" style="padding:4px 8px;font-size:0.75rem;" data-mgr-rev="${nursery.id}">✅ Tandai Reviewed</button>` : ''}
+            </td>
+          </tr>`;
+        })
+        .join('');
+
+      tbody.querySelectorAll('[data-mgr-view]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nId = btn.dataset.mgrView;
+          const found = summary.reports.find((r) => r.nursery.id === nId);
+          const doc = docMap.get(nId) || { nurseryId: nId, nurseryName: found?.nursery.name, monthKey, status: 'draft' };
+          const maints = allMaints.filter((m) => m.nurseryId === nId && m.monthKey === monthKey);
+          openReportSnapshotModal(doc, found?.report, maints);
+        });
+      });
+      tbody.querySelectorAll('[data-mgr-pdf]').forEach((btn) => {
+        btn.addEventListener('click', () => window.ASRI_REPORTS?.printStructuredReport('stok', monthKey, btn.dataset.mgrPdf));
+      });
+      tbody.querySelectorAll('[data-mgr-xls]').forEach((btn) => {
+        btn.addEventListener('click', () => window.ASRI_XLSX?.exportMonthlyExcel(monthKey));
+      });
+      tbody.querySelectorAll('[data-mgr-rev]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await window.ASRI_DB.reviewMonthlyReport({ monthKey, nurseryId: btn.dataset.mgrRev, user: state.currentUser });
+          await renderManagerDashboard();
+          showToast('✅ Laporan ditandai Reviewed!');
+        });
+      });
+    }
+
+    const subList = document.getElementById('mgrSubmittedList');
+    if (subList) {
+      const submitted = docs.filter((d) => d.status === 'submitted' || d.status === 'reviewed');
+      subList.innerHTML = submitted.length
+        ? submitted
+            .map(
+              (d) => `<div class="ov-activity-item">
+                <div class="ov-act-ico">${d.status === 'reviewed' ? '✅' : '📤'}</div>
+                <div>
+                  <strong>${escapeHtml(d.nurseryName)} — ${escapeHtml(d.monthKey)} (${d.status.toUpperCase()})</strong>
+                  <small>Disubmit oleh ${escapeHtml(d.submittedBy)} pada ${escapeHtml((d.submittedAt || '').slice(0, 16).replace('T', ' '))} · Stok Akhir: ${fmtNum(d.snapshot?.totals?.stokAkhir)}</small>
+                </div>
+              </div>`
+            )
+            .join('')
+        : '<div style="color:var(--slate-500);font-size:0.85rem;">Belum ada laporan yang disubmit Koordinator untuk periode ini.</div>';
+    }
   }
 
   async function renderHistory() {
@@ -702,16 +963,18 @@
       tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--slate-500)">Tidak ada data</td></tr>';
       return;
     }
-    const isCoord = isManagerRole(state.currentUser?.role) || state.currentUser?.role === 'head';
+    const isCoord = isManagerRole(state.currentUser?.role);
+    const isMgrOnly = isManagerOnlyRole(state.currentUser?.role);
     const userNursery = state.currentUser?.nurseryId;
 
     const txMap = new Map(txs.map((t) => [t.id, t]));
     tbody.innerHTML = txs
       .map((t) => {
-        const canAct = isCoord || (userNursery && t.nurseryId === userNursery);
+        const canAct = !isMgrOnly && (isCoord || (userNursery && t.nurseryId === userNursery));
         const statusBadge = t.deleted
           ? '<span class="badge badge-voided">Dibatalkan</span>'
           : `<span class="badge badge-${t.syncStatus}">${t.syncStatus === 'synced' ? 'Tersinkron' : 'Menunggu'}</span>`;
+        const editBtn = isCoord && !t.deleted ? `<button class="btn btn-secondary" style="padding:4px 8px;font-size:0.75rem;" data-edit-tx="${t.id}">✏️ Edit</button>` : '';
         const actBtn = t.deleted
           ? ''
           : t.syncStatus === 'pending'
@@ -728,6 +991,7 @@
         <td>${statusBadge}</td>
         <td class="toolbar" style="gap:4px;">
           <button class="btn btn-secondary" style="padding:4px 8px;font-size:0.75rem;" data-detail="${t.id}">Detail</button>
+          ${editBtn}
           ${canAct ? actBtn : ''}
         </td>
       </tr>`;
@@ -756,6 +1020,20 @@
             ${t.photoData ? `<div style="margin-top:10px;"><img src="${t.photoData}" style="max-width:100%;border-radius:10px;" /></div>` : ''}
           </div>`
         );
+      });
+    });
+
+    tbody.querySelectorAll('[data-edit-tx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const t = txMap.get(btn.dataset.editTx);
+        if (!t) return;
+        document.getElementById('editTxId').value = t.id;
+        document.getElementById('editTxDate').value = t.date;
+        document.getElementById('editTxSpecies').value = t.species;
+        document.getElementById('editTxQty').value = t.qty;
+        document.getElementById('editTxNotes').value = t.notes || '';
+        document.getElementById('editTxReason').value = '';
+        document.getElementById('editTxModal')?.classList.remove('hidden');
       });
     });
 
@@ -814,9 +1092,11 @@
   }
 
   async function renderDashboard() {
+    await renderCoordReportSubmitBar();
     const summary = await window.ASRI_DB.getCombinedSummary(state.reportMonth);
     const isCoord = isManagerRole(state.currentUser?.role);
-    const nurseryF = isCoord ? (document.getElementById('reportNurseryFilter')?.value || 'all') : state.currentUser?.nurseryId;
+    const isMgrOnly = isManagerOnlyRole(state.currentUser?.role);
+    const nurseryF = isCoord || isMgrOnly ? (document.getElementById('reportNurseryFilter')?.value || 'all') : state.currentUser?.nurseryId;
     const speciesF = (document.getElementById('reportSpeciesFilter')?.value || '').trim().toLowerCase();
 
     const lastSync = localStorage.getItem('asri_last_sync');
@@ -1341,7 +1621,7 @@
     document.getElementById('appShell').classList.remove('hidden');
     applyRolePermissions(user);
     await refreshSourcesAndBeds();
-    await navigateByNavKey('overview');
+    await navigateByNavKey(isManagerOnlyRole(user.role) ? 'manager_dash' : 'overview');
     await renderRecentTransactions();
     await renderRecentMaintenance();
     await renderMyTimesheetMonth();
@@ -1642,6 +1922,11 @@
 
       if (state.txType === 'transfer' && nurseryId === toNurseryId) {
         showToast('⚠️ Persemaian asal dan tujuan tidak boleh sama.');
+        return;
+      }
+
+      if (await window.ASRI_DB.isMonthLocked(date.slice(0, 7), nurseryId)) {
+        showToast(`🔒 Laporan bulan ${date.slice(0, 7)} sudah disubmit & dikunci oleh Koordinator.`);
         return;
       }
 
@@ -1961,34 +2246,124 @@
       showToast(`✅ Akun ${username} ditambahkan (password terenkripsi SHA-256).`);
     });
 
-    // Traceable Stock Adjustment (Opname) form
+    // Traceable Stock Adjustment (Stock Aktual -> Auto Delta) form
+    document.getElementById('baseNursery')?.addEventListener('change', refreshStockAdjustmentHint);
+    document.getElementById('baseMonth')?.addEventListener('change', refreshStockAdjustmentHint);
+    document.getElementById('baseSpecies')?.addEventListener('input', refreshStockAdjustmentHint);
+    document.getElementById('baseQty')?.addEventListener('input', refreshStockAdjustmentHint);
+
     document.getElementById('baseStockForm').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const deltaQty = Number(document.getElementById('baseQty').value);
+      const actualRaw = document.getElementById('baseQty').value;
       const reason = document.getElementById('baseReason').value.trim();
-      if (!deltaQty || !reason) {
-        showToast('⚠️ Isi selisih jumlah dan alasan penyesuaian.');
+      if (actualRaw === '' || Number(actualRaw) < 0 || !reason) {
+        showToast('⚠️ Isi jumlah stok aktual lapangan (>= 0) dan alasan penyesuaian.');
         return;
       }
-      const saveAsSynced = isOnline() && !window.ASRI_DB.getSyncUrl();
-      await window.ASRI_DB.addStockAdjustment(
-        {
-          nurseryId: document.getElementById('baseNursery').value,
-          species: document.getElementById('baseSpecies').value.trim(),
-          date: document.getElementById('baseMonth').value,
-          deltaQty,
-          reason,
-          recorder: state.currentUser?.name || 'Koordinator',
-          userId: state.currentUser?.username || ''
-        },
-        saveAsSynced
-      );
-      document.getElementById('baseQty').value = '';
-      document.getElementById('baseReason').value = '';
-      await refreshSpeciesList();
-      await updateNetworkUI();
-      showToast('✅ Penyesuaian stok (opname) tercatat di ledger!');
+      try {
+        const saveAsSynced = isOnline() && !window.ASRI_DB.getSyncUrl();
+        await window.ASRI_DB.addStockAdjustment(
+          {
+            nurseryId: document.getElementById('baseNursery').value,
+            species: document.getElementById('baseSpecies').value.trim(),
+            date: document.getElementById('baseMonth').value,
+            actualQty: Number(actualRaw),
+            reason,
+            recorder: state.currentUser?.name || 'Koordinator',
+            userId: state.currentUser?.username || ''
+          },
+          saveAsSynced
+        );
+        document.getElementById('baseQty').value = '';
+        document.getElementById('baseReason').value = '';
+        await refreshSpeciesList();
+        await refreshStockAdjustmentHint();
+        await updateNetworkUI();
+        showToast('✅ Penyesuaian stok aktual tercatat di ledger & Audit Log!');
+      } catch (err) {
+        showToast('❌ ' + err.message);
+      }
     });
+
+    // Master Data Bibit Modal & Search
+    document.getElementById('btnNewSpeciesModal')?.addEventListener('click', () => openSpeciesModal(null));
+    document.getElementById('btnCloseSpeciesModal')?.addEventListener('click', () => document.getElementById('speciesModal')?.classList.add('hidden'));
+    document.getElementById('masterSpeciesSearch')?.addEventListener('input', renderSpeciesChips);
+    document.getElementById('chkShowInactiveSpecies')?.addEventListener('change', renderSpeciesChips);
+    document.getElementById('btnOpenStockAdjFromMaster')?.addEventListener('click', () => {
+      document.getElementById('stockAdjustmentCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    document.getElementById('btnOpenStockAdjFromDash')?.addEventListener('click', async () => {
+      await navigateByNavKey('settings');
+      document.getElementById('stockAdjustmentCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+
+    document.getElementById('speciesMetaForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const oldName = document.getElementById('spEditOldName').value.trim();
+      const newName = document.getElementById('spNameInput').value.trim();
+      const category = document.getElementById('spGroupInput').value;
+      const scientificName = document.getElementById('spSciInput').value.trim();
+      const nurseryScope = document.getElementById('spScopeInput').value;
+      try {
+        if (oldName && oldName !== newName) {
+          await window.ASRI_DB.renameSpecies(oldName, newName, state.currentUser);
+        }
+        await window.ASRI_DB.saveSpeciesMeta({ name: newName, category, scientificName, nurseryScope, active: true }, state.currentUser);
+        document.getElementById('speciesModal')?.classList.add('hidden');
+        await refreshSpeciesList();
+        await renderSpeciesChips();
+        showToast('✅ Master Data Bibit berhasil disimpan!');
+      } catch (err) {
+        showToast('❌ ' + err.message);
+      }
+    });
+
+    // Edit Transaksi Modal (Koordinator)
+    document.getElementById('btnCloseEditTxModal')?.addEventListener('click', () => document.getElementById('editTxModal')?.classList.add('hidden'));
+    document.getElementById('editTxForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await window.ASRI_DB.updateTransaction(
+          document.getElementById('editTxId').value,
+          {
+            date: document.getElementById('editTxDate').value,
+            species: document.getElementById('editTxSpecies').value.trim(),
+            qty: Number(document.getElementById('editTxQty').value),
+            notes: document.getElementById('editTxNotes').value.trim(),
+            editReason: document.getElementById('editTxReason').value.trim()
+          },
+          state.currentUser
+        );
+        document.getElementById('editTxModal')?.classList.add('hidden');
+        await renderHistory();
+        await renderAuditLogs();
+        showToast('✅ Transaksi dikoreksi & dicatat ke Audit Log!');
+      } catch (err) {
+        showToast('❌ ' + err.message);
+      }
+    });
+
+    // Koordinator Submit / Reopen Laporan Bulanan & Manager Month Filter
+    document.getElementById('submitNurserySelect')?.addEventListener('change', renderCoordReportSubmitBar);
+    document.getElementById('btnSubmitMonthlyReport')?.addEventListener('click', async () => {
+      const nurseryId = document.getElementById('submitNurserySelect').value;
+      const kendala = document.getElementById('coordKendalaInput').value.trim();
+      const tindakLanjut = document.getElementById('coordTindakInput').value.trim();
+      if (!confirm(`Finalisasi & Submit laporan ${getNurseryShort(nurseryId)} bulan ${state.reportMonth} ke Manager? Data bulan ini akan dikunci.`)) return;
+      await window.ASRI_DB.submitMonthlyReport({ monthKey: state.reportMonth, nurseryId, user: state.currentUser, kendala, tindakLanjut });
+      await renderCoordReportSubmitBar();
+      showToast('📤 Laporan bulanan berhasil disubmit ke Manager!');
+    });
+    document.getElementById('btnReopenMonthlyReport')?.addEventListener('click', async () => {
+      const nurseryId = document.getElementById('submitNurserySelect').value;
+      const reason = prompt('Masukkan alasan otorisasi pembukaan kembali laporan (wajib untuk riwayat revisi):');
+      if (!reason || !reason.trim()) return;
+      await window.ASRI_DB.reopenMonthlyReport({ monthKey: state.reportMonth, nurseryId, user: state.currentUser, reason });
+      await renderCoordReportSubmitBar();
+      showToast('🔓 Laporan dibuka kembali ke status Draft.');
+    });
+    document.getElementById('mgrMonthInput')?.addEventListener('change', renderManagerDashboard);
 
     // Backup & Restore
     document.getElementById('btnBackupJson').addEventListener('click', async () => {
